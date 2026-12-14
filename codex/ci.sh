@@ -5,30 +5,6 @@ case "${1:-}" in
   auto|plan|full|push|install-hook|remove-hook)
     exec python3 -I codex/local_ci.py "$@"
     ;;
-  local)
-    # local_ci.py supplies the isolated checkout, toolchain and profile.
-    [[ $# == 2 && $CI == true && ( $2 == feature || $2 == full ) ]]
-    suites=(unit native)
-    failed=0
-    if [[ $2 == full ]]; then
-      suites+=(tools)
-      python -B codex/pstack/scripts/pstack_codex.py update --checkout . --output "$HOME/review" || failed=1
-    fi
-    jobs=()
-    for suite in "${suites[@]}"; do
-      bash "$0" "$suite" &
-      jobs+=("$!")
-    done
-    for i in "${!jobs[@]}"; do
-      if wait "${jobs[$i]}"; then
-        echo "Mac ${suites[$i]} passed"
-      else
-        echo "Mac ${suites[$i]} failed" >&2
-        failed=1
-      fi
-    done
-    exit "$failed"
-    ;;
 esac
 if [[ $# == 1 ]]; then
   root=$(mktemp -d)
@@ -39,17 +15,27 @@ if [[ $# == 1 ]]; then
     CI=true PYTHONDONTWRITEBYTECODE=1 GIT_CONFIG_NOSYSTEM=1 LANG=en_US.UTF-8 bash "$0" "$1" isolated
   exit
 fi
-[[ $2 == isolated && $CI == true ]]
+[[ $# == 2 && $CI == true ]]
+if [[ $1 == local ]]; then
+  [[ $2 == feature || $2 == full ]]
+else
+  [[ $2 == isolated ]]
+fi
 test "$(codex --version)" = "codex-cli 0.177.4"
 node --version
 bun --version
 cargo --version
+units=(ci close_agent deslop live sync runners migration workflow)
 case "$1" in
+  local)
+    # Only local_ci.py supplies the committed checkout and private profile.
+    exec python -B codex/mac_ci.py "$2" "${units[@]}"
+    ;;
   unit)
     ruff check --no-cache codex
     python codex/port.py --check
     failed=0
-    for suite in ci close_agent deslop live sync runners migration workflow; do
+    for suite in "${units[@]}"; do
       if ! python "codex/test_$suite.py" -v; then
         echo "::error::test_$suite failed"
         failed=1
@@ -73,7 +59,7 @@ case "$1" in
     done
     exit "$failed"
     ;;
-  tools)
+  tools|tlc|lean)
     case "$(uname -s)-$(uname -m)" in
       Darwin-arm64) os=darwin_aarch64; hash=65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866 ;;
       Darwin-x86_64) os=darwin; hash=c2fee70250444e46c1106a27bddfef948d1e563eef431eaac05bb946b2f73d3a ;;
@@ -81,13 +67,39 @@ case "$1" in
       *) exit 1 ;;
     esac
     export LEAN_SYSROOT="$HOME/lean-4.34.1-$os" TLA2TOOLS="$HOME/tla2tools.jar"
-    curl -fsSL --retry 2 --max-time 180 https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$TLA2TOOLS"
-    curl -fsSL --retry 2 --max-time 480 "https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-$os.tar.zst" -o "$HOME/lean.zst"
-    printf '%s  %s\n' "$hash" "$HOME/lean.zst" 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 "$TLA2TOOLS" | shasum -a 256 -c -
-    zstd -dc "$HOME/lean.zst" | tar -xf - -C "$HOME"
-    "$LEAN_SYSROOT/bin/lean" --version
-    java -version
-    bash codex/test-tools.sh
+    fetch_tool() {
+      local file=$1 sha=$2 timeout=$3 url=$4
+      if [[ -n ${PSTACK_TOOL_CACHE:-} && -f "$PSTACK_TOOL_CACHE/$sha" && ! -L "$PSTACK_TOOL_CACHE/$sha" ]]; then
+        echo "Checking cached ${file##*/}"
+        cp "$PSTACK_TOOL_CACHE/$sha" "$file"
+      else
+        echo "Downloading ${file##*/}"
+        curl -fsSL --retry 2 --max-time "$timeout" "$url" -o "$file"
+      fi
+      printf '%s  %s\n' "$sha" "$file" | shasum -a 256 -c -
+      # Publish verified bytes atomically. A race or different volume is a cache miss.
+      if [[ -n ${PSTACK_TOOL_CACHE:-} && ! -e "$PSTACK_TOOL_CACHE/$sha" ]]; then
+        cp "$file" "$file.copy"
+        ln "$file.copy" "$PSTACK_TOOL_CACHE/$sha" 2>/dev/null || echo "Tool cache unavailable" >&2
+        rm -f "$file.copy"
+      fi
+    }
+    if [[ $1 != lean ]]; then
+      fetch_tool "$TLA2TOOLS" 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 180 \
+        https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar
+      java -version
+    fi
+    if [[ $1 != tlc ]]; then
+      fetch_tool "$HOME/lean.zst" "$hash" 480 \
+        "https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-$os.tar.zst"
+      zstd -dc "$HOME/lean.zst" | tar -xf - -C "$HOME"
+      "$LEAN_SYSROOT/bin/lean" --version
+    fi
+    if [[ $1 == lean ]]; then
+      mv "$LEAN_SYSROOT" "$HOME/lean"
+    elif [[ $1 == tools ]]; then
+      bash codex/test-tools.sh
+    fi
     ;;
   *) exit 1 ;;
 esac

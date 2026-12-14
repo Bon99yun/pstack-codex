@@ -4,6 +4,7 @@ import os
 import posixpath
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import tempfile
@@ -106,11 +107,33 @@ def run_suites(head, level):
                                             env=dict(env, RUSTUP_HOME=str(Path.home() / ".rustup")))
             env["PATH"] = f"{Path(rustc.strip()).parent}:{path}"
         env["UV_PYTHON_INSTALL_DIR"] = str(Path.home() / ".local/share/uv/python")
-        env["TMPDIR"] = str(root)
-        subprocess.run(["uv", "--no-config", "--no-cache", "run", "--no-project", "--isolated",
-                        "--no-python-downloads", "--python", "3.13", "--no-build",
-                        "--with-requirements", "codex/requirements-ci.txt",
-                        "/bin/bash", "codex/ci.sh", "local", level], cwd=checkout, env=env, check=True)
+        (root / "tmp").mkdir(mode=0o700)
+        env["TMPDIR"] = str(root / "tmp")
+        if "PSTACK_CI_JOBS" in os.environ:
+            env["PSTACK_CI_JOBS"] = os.environ["PSTACK_CI_JOBS"]
+        if level == "full":
+            cache = Path(git("rev-parse", "--git-path", "pstack-ci-tools")).absolute()
+            cache.mkdir(exist_ok=True, mode=0o700)
+            if cache.is_symlink() or cache.stat().st_uid != os.getuid() or cache.stat().st_mode & 0o077:
+                raise SystemExit("Expected a private worktree tool cache")
+            env["PSTACK_TOOL_CACHE"] = str(cache)
+        # Closing stdin tells the scheduler to drain its guards before removing
+        # the checkout. Keep terminal signals away from the guards and tests.
+        command = ["uv", "--no-config", "--no-cache", "run", "--no-project", "--isolated",
+                   "--no-python-downloads", "--python", "3.13", "--no-build",
+                   "--with-requirements", "codex/requirements-ci.txt",
+                   "/bin/bash", "codex/ci.sh", "local", level]
+        with subprocess.Popen(command, cwd=checkout, env=env, stdin=subprocess.PIPE, start_new_session=True) as proc:
+            try:
+                if proc.wait():
+                    raise subprocess.CalledProcessError(proc.returncode, command)
+            finally:
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=12)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
 
 
 def remote_tip():
@@ -165,11 +188,15 @@ def main():
     if base != ZERO:
         subprocess.run(["git", "diff", "--check", base, head, "--"], check=True)
     check_guides(head, names)
+    # A cancelled or failed recheck must not leave this HEAD authorised by
+    # a previous run. The installed gate still only reads an atomic receipt.
+    receipt = Path(git("rev-parse", "--git-path", "pstack-ci-checked"))
+    if not receipt.is_symlink() and receipt.is_file() and receipt.read_bytes().split()[1:2] == [head.encode()]:
+        receipt.unlink()
     if level != "docs":
         run_suites(head, level)
     if git("rev-parse", "HEAD") != head:
         raise SystemExit("HEAD changed during checks")
-    receipt = Path(git("rev-parse", "--git-path", "pstack-ci-checked"))
     with tempfile.NamedTemporaryFile(dir=receipt.parent, mode="w", delete=False) as result:
         result.write(f"{base} {head} {level}\n")
     os.replace(result.name, receipt)
@@ -181,6 +208,11 @@ def main():
 
 
 if __name__ == "__main__":
+    def stop(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, stop)
     try:
         main()
     except subprocess.CalledProcessError as exc:

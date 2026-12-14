@@ -423,6 +423,10 @@ bash codex/ci.sh full          # 변경 경로와 관계없이 Mac 전체 검사
 
 문서에는 Git과 Python 3.9+만 필요합니다. 나머지 단계에는 Homebrew 경로의 uv, Codex CLI 0.177.4, Node 26.13.1과 npm, Bun 1.4.5, 설치된 Python 3.13과 Rust 도구 모음이 필요합니다. 전체 검사에는 zstd와 Java도 준비하세요. macOS의 사용자 전용 임시 폴더에 로컬 복사본과 [Python 의존성](requirements-ci.txt)을 준비하고 종료 시 지웁니다. 각 검사에 새 HOME과 CODEX_HOME을 쓰며 실모델을 호출하지 않습니다. 도구와 공개 원본 조회에는 네트워크가 필요합니다.
 
+Mac의 `auto`·`full`·`push`는 [병렬 실행기](mac_ci.py)로 CPU 유휴율과 가용 메모리, 메모리 압력을 확인하면서 작업을 배분합니다. 기본 상한은 논리 코어 수의 80%입니다. 동시에 실행하는 작업마다 임시 폴더와 로그를 분리하고, Lean CLI의 신호 처리 검사는 나머지 작업이 끝난 뒤 단독으로 실행합니다. 한 번만 동시 실행을 줄이려면 `PSTACK_CI_JOBS=2 bash codex/ci.sh auto`처럼 지정하세요. 다음 명령부터 자동 설정으로 돌아갑니다.
+
+전체 검사 때 워크트리별 `git rev-parse --git-path pstack-ci-tools` 경로에 TLC JAR와 Lean 압축 파일만 보관합니다. 매번 임시 복사본의 SHA-256을 확인한 뒤 새로 풀고 모든 검사를 다시 실행합니다. 해시가 다르면 검사가 중단됩니다. 다시 받으려면 검사가 끝난 뒤 이 폴더를 다른 이름으로 옮기고 `bash codex/ci.sh full`을 실행하세요.
+
 **선택적 로컬 훅.** 이 Mac의 신뢰하는 `pstack-codex` 작업 트리에서만 `bash codex/ci.sh install-hook`을 실행하세요. 기존 훅이나 사용자 지정 훅 경로가 있으면 설치하지 말고 명시적인 `push` 명령을 사용하세요. [pre-push](pre-push)는 이 작업 트리·브랜치·개인 포크의 대상 브랜치와 아래 버전 태그에만 적용됩니다. 일반 `git push` 전에 `auto`가 기록한 원격 기준과 검사 SHA를 대조합니다. 태그는 로컬 HEAD와 같은 커밋의 `full` 통과 기록이 필요합니다. 훅 자체는 저장소 코드를 실행하지 않습니다. 다른 작업 트리에서는 직접 `push`를 실행하세요. 설치본이 그대로라면 `bash codex/ci.sh remove-hook`으로 제거합니다. 훅 변경 시 기존 버전에서 먼저 제거하고 검토 후 다시 설치하세요.
 
 **배포 순서.** `bash codex/ci.sh full`을 통과한 커밋을 먼저 개인 포크의 `pstack-codex`에 푸시하세요. 그 커밋에 `pstack-codex-v1.2.3` 또는 `pstack-codex-v0.15.51-codex.10` 형식으로 버전 태그 하나만 만들어 푸시하고, 해당 SHA의 Ubuntu 세 작업이 모두 통과한 뒤 배포하세요. 워크플로는 태그 커밋이 구현 브랜치 이력에 있는지 확인합니다. 검사 명령은 태그나 릴리스를 만들지 않습니다.
