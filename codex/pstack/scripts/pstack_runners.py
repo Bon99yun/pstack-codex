@@ -92,6 +92,12 @@ def prepare(tree, home, test, env):
         if kind == "npm":
             node = tool("node", tree)
             roots.update([node.parent, binary.parent.parent])
+            if sys.platform == "darwin":
+                # The official Darwin build opens this platform file before it
+                # starts npm. Never grant the enclosing system directory.
+                openssl = Path("/System/Library/OpenSSL/openssl.cnf")
+                if openssl.is_file() and openssl.resolve() == openssl:
+                    roots.add(openssl)
             env.update(PATH=str(node.parent) + ":/usr/bin:/bin", npm_config_offline="true",
                        npm_config_ignore_scripts="true", npm_config_audit="false", npm_config_fund="false",
                        npm_config_update_notifier="false", npm_config_userconfig=os.devnull,

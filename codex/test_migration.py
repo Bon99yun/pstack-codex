@@ -13,6 +13,7 @@ import test_workflow as workflow
 from pstack_contract import digest, encode
 
 RELEASES = {
+    9: "fe1c8aff9bea0d50d756db719969361dfaae8f1c",
     8: "aa9fb6852c67d03bb01403ca2b2484c62b3a8e8a",
     4: "e3456ea0f073fd33bed91b62d0e59cfae362a5a5",
     5: "a944c6ab3cd006eac74c8516ca226e33f109ce30",
@@ -215,11 +216,17 @@ class Import(unittest.TestCase):
             self.assertIsNone(report["usage"]["tokens"])
 
     def test_format2_from_v8(self):
-        self.old(8)
+        self.format2(8)
+
+    def test_format2_from_v9(self):
+        self.format2(9)
+
+    def format2(self, version):
+        self.old(version)
         self.w.define(workflow.task("one"))
         self.run_old()
         self.upgrade()
-        self.assertEqual(self.w.call("status", "test")["version"], "0.15.51-codex.8")
+        self.assertEqual(self.w.call("status", "test")["version"], f"0.15.51-codex.{version}")
         self.assertFalse(self.migrate()["migrated"])
         self.assertTrue(self.w.execute(action="resume")["ok"])
         self.assertEqual(self.raw, self.path.read_bytes())

@@ -21,8 +21,8 @@ from pstack_integration import checked_patch, fingerprint, writers
 from pstack_usage import observe
 
 LEGACY = tuple(f"0.15.51-codex.{n}" for n in range(4, 8))
-# Format 2 is unchanged in .9. Preserve the actual producer even on a resumed .8 run.
-FORMAT2 = {"0.15.51-codex.8", "0.15.51-codex.9"}
+# Preserve the actual producer on resumed format 2 runs.
+FORMAT2 = {"0.15.51-codex.8", "0.15.51-codex.9", "0.15.51-codex.10"}
 BACKUP = "checkpoint.v1.json"
 SEAL = "migration.json"
 TERMINAL = {"succeeded": "PASS", "issues": "ISSUES", "blocked": "BLOCKED"}

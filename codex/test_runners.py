@@ -8,13 +8,14 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 import test_workflow as workflow
 from pstack_integration import run_test
-from pstack_runners import prepare, verdict
+from pstack_runners import prepare, tomllib, verdict
 
 FILES = {"npm": "calc.test.mjs", "bun": "calc.test.js", "cargo": "calc.rs"}
 NODE = """import test from 'node:test'
@@ -130,6 +131,13 @@ test('only prepared inputs', () => {
 """)
             env = {"PATH": "/usr/bin:/bin", "CODEX_HOME": str(home / "codex")}
             cwd, args = prepare(self.w.root, home, spec, env)
+            if sys.platform == "darwin":
+                policy = tomllib.loads((home / "codex/config.toml").read_text())["permissions"]["test"]
+                rules = policy["filesystem"]
+                config = Path("/System/Library/OpenSSL/openssl.cnf")
+                if config.is_file() and config.resolve() == config:
+                    self.assertEqual(rules[str(config)], "read")
+                self.assertTrue(all(str(parent) not in rules for parent in config.parents))
             result = subprocess.run([self.real, *args], check=False, env=env, cwd=cwd, capture_output=True, timeout=25)
             # Report only known categories from the public synthetic fixture.
             markers = ("no such file", "operation not permitted", "permission denied", "bwrap:",

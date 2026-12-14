@@ -2,7 +2,7 @@
 
 [Lauren Tan의 pstack 0.15.51](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)을 Codex CLI용으로 이식한 비공식 포크입니다. 원본 [MIT 라이선스](pstack/LICENSE)를 유지합니다. 상위 저장소의 `pstack/`은 원본이고, 이 브랜치의 [codex/pstack](pstack/)이 설치되는 플러그인입니다. [마켓플레이스](../.agents/plugins/marketplace.json)에는 이 플러그인만 등록했습니다.
 
-**0.15.51-codex.9**은 Codex CLI에서 `$pstack:스킬이름`으로 호출합니다. [backnotprop 미러](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)는 갱신 때 공통 스킬을 가져오는 입력입니다. 설치할 플러그인은 하나입니다.
+**0.15.51-codex.10**은 Codex CLI에서 `$pstack:스킬이름`으로 호출합니다. [backnotprop 미러](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)는 갱신 때 공통 스킬을 가져오는 입력입니다. 설치할 플러그인은 하나입니다.
 
 | 하고 싶은 일 | 시작 방법 |
 |---|---|
@@ -253,9 +253,11 @@ pstack_codex cleanup pair-demo cases --confirm
 
 새 실행기는 외부 패키지가 필요 없는 프로젝트를 지원합니다. 설치와 다운로드는 하지 않습니다. Node·npm·Bun과 Rust는 미리 준비한 도구를 PATH에서 찾습니다. rustup을 쓰면 `export PATH="$(dirname "$(rustup which rustc)"):$PATH"`로 실파일을 선택하세요. Python 이외의 소스 사본은 파일 4,096개와 64 MiB 이내로 제한합니다. 심볼릭 링크, .env, 로컬 런타임 설정, node_modules, build.rs, target 등은 거부합니다. npm은 원본 scripts를 제거하고 고정 테스트로 바꾸며 Bun은 자동 설치를 끄고 Cargo는 frozen·offline으로 실행합니다. 네트워크를 차단하고 입력 사본은 읽기 전용으로, 출력은 임시 작업 폴더에만 허용합니다. 코드 자체는 신뢰해야 합니다. 테스트 코드가 고의로 보고서를 위조하는 경우까지 인증하지는 않습니다.
 
+macOS용 공식 Node 배포본은 npm을 실행하기 전에 `/System/Library/OpenSSL/openssl.cnf`를 엽니다. 해당 파일이 실제 경로에 있을 때만 npm 검사에 한해 파일 하나의 읽기를 허용합니다. 상위 폴더나 네트워크에 추가 권한을 주지 않습니다.
+
 ### 체크포인트 복구
 
-`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`의 형식 2는 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
+`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`과 `.9`의 형식 2는 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
 
 ```sh
 pstack_codex migrate "$plan"
