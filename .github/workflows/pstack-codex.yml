@@ -13,8 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Exercise the Intel sandbox here and arm64 on local developer machines.
-        os: [ubuntu-22.04, macos-15-intel]
+        # Each required suite publishes logs independently of long model-checker runs.
+        suite: [native, unit, tools]
+        os: [ubuntu-22.04, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
@@ -33,11 +34,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            if ! command -v bwrap; then
-              sudo apt-get update -qq
-              sudo apt-get install -y --no-install-recommends bubblewrap
-            fi
+          # On Jammy keep the pinned Codex sandbox's bundled bubblewrap when
+          # no system binary is preinstalled. Both denial probes are mandatory.
+          if [[ "$RUNNER_OS" == Linux ]] && command -v bwrap; then
             bwrap --version
           fi
           rustbin=$(dirname "$(rustup which rustc)")
@@ -62,13 +61,14 @@ jobs:
           echo "$(dirname "${bins[0]}")" >> "$GITHUB_PATH"
           echo "$HOME/node_modules/@oven/bun-$bun/bin" >> "$GITHUB_PATH"
       - name: Review official and mirror heads
+        if: matrix.suite == 'unit'
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/source-home/codex"
           env -i PATH="$PATH" HOME="$RUNNER_TEMP/source-home" CODEX_HOME="$RUNNER_TEMP/source-home/codex" \
             CI=true python -B codex/pstack/scripts/pstack_codex.py update --checkout . --output "$RUNNER_TEMP/review"
       - name: Preserve diffs even on a conflict or fetch error
-        if: always()
+        if: always() && matrix.suite == 'unit'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
           name: source-review-${{ matrix.os }}-${{ github.sha }}
@@ -77,12 +77,6 @@ jobs:
           path: |
             ${{ runner.temp }}/review/*.json
             ${{ runner.temp }}/review/*.diff
-      - name: Offline regressions and real sandbox tests
+      - name: Run required ${{ matrix.suite }} suite
         if: ${{ !cancelled() }}
-        run: bash codex/ci.sh unit
-      - name: Real Codex with loopback responses and .7 upgrade
-        if: ${{ !cancelled() }}
-        run: bash codex/ci.sh native
-      - name: Upstream Bun, Node, TLC and Lean
-        if: ${{ !cancelled() }}
-        run: bash codex/ci.sh tools
+        run: bash codex/ci.sh "${{ matrix.suite }}"

@@ -389,7 +389,7 @@ uv run --no-project --script codex/test_sync.py -v
 | conflict | 1 | 충돌 목록과 남아 있는 diff 확인 |
 | failed | 2 | 조회·데이터 검증 오류, 출력 경로 확인 |
 
-CI에서는 실모델을 사용하지 않습니다. [ci.sh](ci.sh)의 `unit`, `native`, `tools`는 각각 새 HOME과 CODEX_HOME을 만듭니다. 준비된 의존성과 실제 CLI를 사용하며 tools는 원본 테스트 의존성과 해시 고정 TLC·Lean을 임시 위치에 받습니다. 변환기, 고정본 또는 검증 사례를 바꿨다면 `python3 codex/port.py`로 설치본의 `scripts/update-inputs.json`도 재생성하세요.
+CI에서는 실모델을 사용하지 않습니다. Linux와 macOS에서 각각 [ci.sh](ci.sh)의 `unit`, `native`, `tools`를 독립된 필수 작업으로 실행합니다. 한 작업이 실패해도 다른 작업의 결과를 확인할 수 있습니다. 각 작업은 새 HOME과 CODEX_HOME을 만듭니다. unit은 원본 조회와 검토 파일 보관, Python 회귀 및 실제 샌드박스 검사를 담당합니다. native는 신규 설치와 .7 갱신을 구분해 검사합니다. tools는 원본 테스트 의존성과 해시 고정 TLC·Lean을 임시 위치에 받습니다. 변환기, 고정본 또는 검증 사례를 바꿨다면 `python3 codex/port.py`로 설치본의 `scripts/update-inputs.json`도 재생성하세요.
 
 ## 실모델 품질 평가
 

@@ -5,6 +5,7 @@
 """Install into an isolated HOME. All model responses come from a loopback fixture."""
 
 import argparse
+import errno
 import json
 import os
 import shutil
@@ -16,6 +17,29 @@ import time
 from pathlib import Path
 
 from verify import PLUGIN, capture, check_injection, check_server, invoke, port
+
+
+def phase_summary(raw):
+    """Only retain known fixture state codes. Never echo responses, paths or handoffs."""
+    try:
+        report = json.loads(raw)
+    except ValueError:
+        return "no JSON report"
+    if not isinstance(report, dict):
+        return "not a report"
+    fields = []
+    known = {"awaiting_approval", "tested", "test_failed", "failed", "issues", "interrupted",
+             "succeeded", "blocked", "timed_out", "pending", "cancelled", "ready"}
+    bundle = report.get("bundle") or {}
+    if isinstance(bundle, dict):
+        if isinstance(bundle.get("status"), str) and bundle["status"] in known:
+            fields.append("bundle=" + bundle["status"])
+        if bundle.get("test_exit") in (0, 10):
+            fields.append("test_exit=" + str(bundle["test_exit"]))
+    counts = report.get("counts")
+    if isinstance(counts, dict):
+        fields.extend(f"{k}={v}" for k, v in counts.items() if k in known and type(v) is int)
+    return ", ".join(fields) or "no fixture status"
 
 
 class Project:
@@ -76,6 +100,7 @@ class Project:
         old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
         old_path = Path(old["installedPath"]).resolve()
         assert old["version"] == "0.15.51-codex.7" and old_path.is_relative_to(self.codex)
+        print("checking isolated .7 discovery before replacement", flush=True)
         check_server(self.root, self.env, old_path)
         self.run(sys.executable, old_path / "scripts/pstack_codex.py", "agents", "install")
         shutil.rmtree(source / "codex/pstack")
@@ -88,7 +113,8 @@ class Project:
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
         if r.returncode != code:
             # Never include raw CLI/HTTP output in failures.
-            raise RuntimeError(f"{Path(cmd[0]).name} exited {r.returncode}, expected {code}")
+            details = phase_summary(r.stdout)
+            raise RuntimeError(f"{Path(cmd[0]).name} exited {r.returncode}, expected {code} ({details})")
         if error is not None:
             assert error in r.stderr, "unexpected refusal"
         return r.stdout
@@ -427,6 +453,34 @@ exec "$REAL_CODEX" "$@"
     project.config.write_text(project.trusted)
 
 
+def probe_pair(bundle, left):
+    # Check the exact files and denial mode independently of the unittest report.
+    tree = Path(bundle["worktree"])
+    assert (tree / "left.txt").read_text().strip() == left
+    assert (tree / "right.txt").read_text().strip() == "new-right"
+    with tempfile.TemporaryDirectory() as directory:
+        home = Path(directory).resolve()
+        (home / "codex").mkdir(mode=0o700)
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "CODEX_HOME": str(home / "codex"),
+               "TMPDIR": str(home), "PSTACK_WORKER_DEPTH": "1"}
+        probe = """from pathlib import Path
+try:
+    Path("sandbox-escape").write_text("should fail")
+except OSError as denied:
+    print(denied.errno)
+"""
+        result = subprocess.run([shutil.which("codex"), "sandbox", "-P", ":read-only", "--",
+                                 sys.executable, "-I", "-B", "-c", probe],
+                                cwd=tree, env=env, capture_output=True, timeout=30, check=False)
+    markers = ("permission denied", "not permitted", "no such file", "bwrap:", "panic", "error:")
+    causes = [key for key in markers if key.encode() in result.stderr.lower()]
+    assert result.returncode == 0, ("read-only probe failed", result.returncode, causes)
+    assert not (tree / "sandbox-escape").exists(), "read-only probe wrote to bundle"
+    denied = {str(n).encode(): errno.errorcode[n] for n in (errno.EPERM, errno.EACCES, errno.EROFS)}
+    assert result.stdout.strip() in denied, "unexpected read-only probe result"
+    print("verified", left, "and new-right, sandbox denied write with", denied[result.stdout.strip()], flush=True)
+
+
 def check_pipeline(project):
     tests = project.root / "tests"
     tests.mkdir()
@@ -483,11 +537,14 @@ class Pair(unittest.TestCase):
             integration={"test": "test_pair.py", "repair": {"writer": "left", "limit": 1, "on": "@test"}})
         flags = (project.plan, "--delegate", "--allow-write", "--allow-repair")
         first = project.cli("run", *flags, code=1)
-        assert first["bundle"]["status"] == "awaiting_approval", first["bundle"]
+        assert first["bundle"]["status"] == "awaiting_approval", "missing initial approval gate"
+        probe_pair(first["bundle"], "new-left")
         first_digest = first["bundle"]["digest"]
         second = project.cli("resume", *flags, "--trust-test", first_digest, code=1)
-        assert second["history"] and second["history"][0]["test_exit"] == 10, second["bundle"]
+        assert second["history"] and second["history"][0]["test_exit"] == 10, phase_summary(json.dumps(second))
         assert second["bundle"]["status"] == "awaiting_approval"
+        print("approved test failed as expected, checking repaired bundle before reapproval", flush=True)
+        probe_pair(second["bundle"], "fixed-left")
         digest = second["bundle"]["digest"]
         result = project.cli("resume", *flags, "--trust-test", digest)
         assert result["bundle"]["passed_test"] == digest != first_digest

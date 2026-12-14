@@ -36,6 +36,7 @@ case "$1" in
         native) command=(python codex/test_native.py) ;;
         upgrade) command=(python codex/test_native.py --upgrade) ;;
       esac
+      echo "Checking Codex $suite"
       if ! "${command[@]}"; then
         echo "::error::Codex $suite failed"
         failed=1
