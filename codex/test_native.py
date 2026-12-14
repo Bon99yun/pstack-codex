@@ -15,7 +15,7 @@ import tempfile
 import threading
 import time
 
-from verify import PLUGIN, capture, invoke, port
+from verify import PLUGIN, capture, check_injection, check_server, invoke, port
 
 
 class Project:
@@ -33,7 +33,10 @@ class Project:
         self.run("git", "add", ".")
         self.run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
                  "commit", "-qm", "fixture")
-        self.run("codex", "plugin", "marketplace", "add", args.source, *(["--ref", args.ref] if args.ref else []))
+        if getattr(args, "upgrade", False):
+            self.previous(folder)
+        else:
+            self.run("codex", "plugin", "marketplace", "add", args.source, *(["--ref", args.ref] if args.ref else []))
         installed = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
         self.cache = Path(installed["installedPath"]).resolve()
         assert self.cache.is_relative_to(self.codex)
@@ -47,6 +50,26 @@ class Project:
         self.config.write_text(self.trusted)
         self.plan = folder / "plan.json"
         print("installed and discovered", installed["version"], flush=True)
+
+    def previous(self, folder):
+        # Only the known local .4 tree. Replace the test marketplace in place.
+        source = folder / "market"
+        source.mkdir()
+        archive = subprocess.check_output(
+            ["git", "archive", "e3456ea0f073fd33bed91b62d0e59cfae362a5a5",
+             ".agents/plugins/marketplace.json", "codex/pstack"], cwd=port.HERE.parent, env=self.env)
+        subprocess.run(["tar", "-xf", "-"], input=archive, cwd=source, env=self.env, check=True)
+        self.run("codex", "plugin", "marketplace", "add", source)
+        old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
+        old_path = Path(old["installedPath"]).resolve()
+        assert old["version"] == "0.15.51-codex.4" and old_path.is_relative_to(self.codex)
+        check_server(self.root, self.env, old_path)
+        assert not (old_path / "scripts/pstack_integration.py").exists()
+        shutil.rmtree(source / "codex/pstack")
+        shutil.copytree(port.DEST, source / "codex/pstack")
+        self.run("codex", "plugin", "remove", PLUGIN)
+        assert not old_path.exists()
+        print("isolated .4 installation and local marketplace refresh passed", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180)
@@ -143,6 +166,8 @@ def check_native(project):
     for example in ("inspect", "edit"):
         result = project.cli("check", project.cache / "examples" / f"{example}.json")
         assert len(result["tasks"]) == 2 and not result["authorized"]
+    pipeline = project.cli("check", project.cache / "examples/pipeline.json")
+    assert len(pipeline["tasks"]) == 5 and not pipeline["authorized"]
     before = invoke(project.root, project.env, "Describe the project. No agents.")
     installed = project.cli("agents", "install")["installed"]
     assert len(installed) == 7
@@ -229,6 +254,86 @@ def check_native(project):
     project.config.write_text(project.trusted)
 
 
+def check_pipeline(project):
+    tests = project.root / "tests"
+    tests.mkdir()
+    (tests / "test_pair.py").write_text("""import unittest
+from pathlib import Path
+
+class Pair(unittest.TestCase):
+    def test_both(self):
+        with self.assertRaises(PermissionError):
+            Path("sandbox-escape").write_text("should fail")
+        self.assertEqual(Path("right.txt").read_text().strip(), "new-right")
+        self.assertEqual(Path("left.txt").read_text().strip(), "fixed-left")
+""")
+    project.run("git", "add", "tests/test_pair.py")
+    project.run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                "commit", "-qm", "trusted fixture")
+    starts = []
+    tools = set()
+
+    def respond(body):
+        task = brief(body)
+        if not task:
+            return "unexpected"
+        name = task["task_id"]
+        key = (name, task.get("revision", 0))
+        if key not in tools:
+            starts.append(key)
+        if name in ("left", "right") and key not in tools:
+            tools.add(key)
+            old = "new-left" if key[1] else ("copper-41" if name == "left" else "sky-89")
+            new = "fixed-left" if key[1] else "new-" + name
+            patch = f"*** Begin Patch\n*** Update File: {name}.txt\n@@\n-{old}\n+{new}\n*** End Patch"
+            return dict(type="custom_tool_call", namespace="functions", name="exec", id="write",
+                        call_id="write", input=f"text(await tools.apply_patch({json.dumps(patch)}))")
+        return json.dumps(dict(task_id=name, status="PASS", findings=[], decisions=["pair"],
+                               summary="fixture", evidence=["fixture"],
+                               changed_paths=task["write_paths"], handoff=""))
+
+    with capture(respond) as (requests, number):
+        project.config.write_text(provider(project, number))
+        info = project.cli("doctor")
+        assert info["token_usage"]
+        project.define("pair", [
+            read("design"),
+            *[dict(id=n, role="implementer", prompt="Edit your file", write_paths=[n + ".txt"],
+                   depends_on=["design"], inputs={"design": ["decisions"]}) for n in ("left", "right")],
+            dict(id="review", role="reviewer", prompt="Review both", depends_on=["left", "right"]),
+            dict(id="verify", role="verifier", prompt="Check the pair", depends_on=["review"])],
+            max_parallel=2, budget={"tokens": 400, "usd_micros": 500},
+            prices={info["model"]: dict(input=1000000, cached=500000, output=2000000)},
+            integration=dict(test="test_pair.py", repair=dict(writer="left", limit=1, on="@test")))
+        flags = (project.plan, "--delegate", "--allow-write", "--allow-repair")
+        first = project.cli("run", *flags, code=1)
+        assert first["bundle"]["status"] == "awaiting_approval", first["bundle"]
+        first_digest = first["bundle"]["digest"]
+        second = project.cli("resume", *flags, "--trust-test", first_digest, code=1)
+        assert second["history"] and second["history"][0]["test_exit"] == 10, second["bundle"]
+        assert second["bundle"]["status"] == "awaiting_approval"
+        digest = second["bundle"]["digest"]
+        result = project.cli("resume", *flags, "--trust-test", digest)
+        assert result["bundle"]["passed_test"] == digest != first_digest
+        assert starts[0] == ("design", 0) and starts[-3:] == [("left", 1), ("review", 0), ("verify", 0)]
+        assert len(requests) == 9 and result["usage"]["tokens"] == 9 * 15, result["usage"]
+        assert result["usage"]["estimated_usd_micros"] == 9 * 16, result["usage"]
+        for body in requests:
+            task = brief(body)
+            if task["task_id"] in ("left", "right"):
+                assert task["untrusted_sources"][0]["records"] == {"decisions": ["pair"]}
+            if task["task_id"] in ("review", "verify"):
+                assert result["bundle"]["worktree"] in json.dumps(body["input"])
+        assert (project.root / "left.txt").read_text().strip() == "copper-41"
+        project.cli("apply", "pair", "bundle-1", "--confirm", "--digest", digest)
+        assert (project.root / "left.txt").read_text().strip() == "fixed-left"
+        for index, value in enumerate((first_digest, digest)):
+            project.cli("cleanup", "pair", f"bundle-{index}", "--confirm", "--digest", value)
+        for author in ("left", "right"):
+            project.cli("cleanup", "pair", author, "--confirm")
+        print("real CLI DAG, two patches, read-only test, repair, review, usage, apply and cleanup passed", flush=True)
+
+
 def check_paths(project):
     docs, link = project.root / "docs", project.root / "manual"
     docs.mkdir()
@@ -292,11 +397,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
+    parser.add_argument("--upgrade", action="store_true", help="start from the local .4 release")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)
         try:
+            if options.upgrade:
+                check_server(project.root, project.env, project.cache)
+                check_injection(project.root, project.env, project.cache)
             check_native(project)
+            check_pipeline(project)
             check_paths(project)
         finally:
             project.uninstall()

@@ -24,7 +24,9 @@ def parser():
         if action != "check":
             cmd.add_argument("--delegate", action="store_true", help="confirm delegation requested and permitted")
             cmd.add_argument("--allow-write", action="store_true", help="authorize the listed worktree writes")
+            cmd.add_argument("--allow-repair", action="store_true", help="authorize the bounded repair rule")
         if action == "resume":
+            cmd.add_argument("--trust-test", metavar="DIGEST", help="approve trusted tests on this exact bundle")
             cmd.add_argument("--retry-interrupted", action="store_true",
                              help="use remaining retry budget for interrupted idempotent reads")
     for action in ("status", "cancel", "diff", "apply", "cleanup"):
@@ -34,6 +36,7 @@ def parser():
             cmd.add_argument("task_id")
         if action in ("apply", "cleanup"):
             cmd.add_argument("--confirm", action="store_true")
+            cmd.add_argument("--digest", help="exact reviewed bundle fingerprint")
     return cli
 
 
@@ -78,9 +81,11 @@ def dispatch(args):
         require(plan["max_depth"] == 1, "depth limit forbids delegation")
         require(args.allow_write or not any(t["write_paths"] for t in plan["tasks"]),
                 "explicit authorization for scoped writes required (--allow-write)")
+        require(not args.allow_repair or (plan.get("integration") or {}).get("repair"),
+                "missing repair policy")
         with exclusive(root) as lock:
             job = Run(root, plan, lock, action == "resume",
-                      getattr(args, "retry_interrupted", False))
+                      getattr(args, "retry_interrupted", False), args.allow_repair, getattr(args, "trust_test", None))
             return asyncio.run(job.run())
     if action == "agents":
         require(Path(rev(root, "--show-toplevel")).resolve() == root, "run at the Git project root")
@@ -103,13 +108,20 @@ def dispatch(args):
             return report(folder, state)
         if action == "cancel":
             return cancel(folder, state)
-        require(args.task_id in state["tasks"], "unknown task")
-        sys.stdout.buffer.write(saved_patch(folder, state["tasks"][args.task_id]))
+        options = [*state["tasks"].values(), state.get("bundle", {}), *state.get("history", [])]
+        row = next((r for r in options if r.get("id") == args.task_id), None)
+        require(row, "unknown task or bundle")
+        sys.stdout.buffer.write(saved_patch(folder, row))
         return None
     require(args.confirm, "review the specific worktree first and explicitly --confirm")
     with exclusive(root):
         state = load(root, folder)
         require(not live(folder) and not state.get("unreaped"), "check active or uncertain processes first")
+        if state.get("integration") is not None:
+            from pstack_integration import publish
+            publish(action, args.task_id, args.digest, root, folder, state, lambda: save(folder, state))
+            return dict(id=state["id"], task_id=args.task_id, action=action, ok=True)
+        require(not args.digest, "digest is only for integrated plans")
         row = state["tasks"].get(args.task_id)
         require(row and row["write_paths"] and row.get("git_dir"), "no owned worktree")
         transfer(action, root, folder, state, row, lambda: save(folder, state))

@@ -2,8 +2,9 @@
 import argparse
 import json
 import re
-import subprocess
 from pathlib import Path
+
+import sources
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent / "pstack"
@@ -23,8 +24,8 @@ opening-a-pr pause-safely session-pickup shipping worktree-cleanup""".split()
 NATIVE.update(f"skills/poteto-mode/playbooks/{name}.md" for name in NATIVE_BOOKS)
 NATIVE.update(f"agents/pstack-{role}.toml" for role in
               "explorer implementer reviewer verifier writer experimenter comment-sicko".split())
-NATIVE.update(f"scripts/pstack_{module}.py" for module in "agents cli contract git guard jobs protocol rpc".split())
-NATIVE.update({"RUNS.md", "examples/inspect.json", "examples/edit.json", "schemas/result.json", "scripts/locate.py"})
+NATIVE.update(f"scripts/pstack_{module}.py" for module in "agents cli contract flow git guard integration jobs protocol rpc usage".split())
+NATIVE.update({"RUNS.md", "examples/inspect.json", "examples/edit.json", "examples/pipeline.json", "schemas/result.json", "scripts/locate.py"})
 
 DESCRIPTIONS = {
     "setup-pstack": "Review Codex model, effort, workflow and verification preferences for this task.",
@@ -46,6 +47,9 @@ def between(text, start, end, replacement):
 
 
 def workflow(name, body):
+    if name == "principle-exhaust-the-design-space":
+        return body.replace("It also applies", "Compare two or three competing prototypes side by side. "
+                            "Use sketches when writes are outside scope. This also applies")
     if name == "setup-pstack":
         return """# Setup pstack
 
@@ -97,7 +101,7 @@ Use `$skill-creator` if available or write SKILL.md with a unique name and focus
 State the goal and smallest useful check. Read [CODEX.md](../../CODEX.md) before planning. Keep ownership here. For agents explicitly requested and permitted, include the resolved [worker brief](worker.md) and this file's absolute path in the scoped instructions.
 
 - Code crossing a boundary → architect. Compare designs → arena. Review a contested design → interrogate. Partition coverage → swarm.
-- Explicit managed execution or recovery → follow [RUNS.md](../../RUNS.md), check the approved plan and inspect status before any resume. Never duplicate a running or completed slice.
+- Explicit managed execution or recovery → follow [RUNS.md](../../RUNS.md), check the approved plan and inspect status before any resume. Never duplicate a running or completed slice. Bind integrated reviews, trusted tests and repairs to the approved plan in [RUNS.md](../../RUNS.md).
 - Prose → unslop. Documents and commit messages → technical-writing. Review the scoped diff for unnecessary complexity and comments with no-comments, respecting read-only requests.
 - UI and CLI changes → exercise the actual surface with available, authorized tools. Measurements → benchmark-checklist. Long runs → show-me-your-work.
 - PR checks → Babysit. Landing verified changes → Shipping, only when explicitly requested.""")
@@ -109,7 +113,7 @@ Make reversible decisions inside the requested scope. Explain uncertainty and ch
     if name == "swarm":
         body = between(body, "3. Pick the worker", "4. Give each", """3. Read [CODEX.md](../../CODEX.md). Prepare a sequential queue of independent slices. Use different models only if expressly requested and supported. Name actual conditions for each race arm.""")
         body = between(body, "Spawn all N", "Every brief", """Process every slice yourself in order, collecting the same report per slice. Only with an explicit user request for agents and available tools may independent slices run concurrently under the protocol. Keep shared writes with a single owner. Preserve the requested base SHA. Mark sequential comparisons as such, with no parallel timing or independent-review claim.""")
-        body = body.replace("Every brief stands alone.", """For an explicitly requested managed CLI run use [RUNS.md](../../RUNS.md) and the [launcher](../../scripts/pstack_codex.py). Validate the approved plan with check before run. Use status and the per-task evidence for aggregation. Follow the recorded handoff on failure. Never launch the same slices separately.
+        body = body.replace("Every brief stands alone.", """For an explicitly requested managed CLI run use [RUNS.md](../../RUNS.md) and the [launcher](../../scripts/pstack_codex.py). Validate the approved plan with check before run. Use depends_on and explicit inputs for handoffs. For integrated reviews use the combined checkout. Check usage and status before any retry. Follow the recorded handoff on failure. Never launch the same slices separately.
 
 Every brief stands alone.""")
         return body.replace("respawn that worker once", "repeat only an authorized, safe read once within its retry budget")
@@ -170,7 +174,7 @@ EDITS = {
         ("   Each iteration ends", "   Verify every iteration. Respect the agreed budget and stopping condition."),
     ],
     "authoring-a-skill": [
-        ("1. Use the **create", "1. Use $skill-creator if available. For project skills use .agents/skills/<name>/SKILL.md and explicit invocation by default."),
+        ("1. Use your skill-authoring skill", "1. Use $skill-creator if available. For project skills use .agents/skills/<name>/SKILL.md and explicit invocation by default."),
     ],
     "eval": [
         ("4. **Spawn", "4. Run sequential local probes on isolated fixtures with identical inputs. Only run independent agent trials when explicitly requested and permitted by the Codex protocol. Repeat stochastic cells, report variance and mark missing independent trials inconclusive."),
@@ -201,6 +205,21 @@ EDITS = {
 
 
 def normalize(key, text, names):
+    if key == "create-verification-skill":
+        text = re.sub(r" `<skills>` is your harness.*?You write the generator", " You write the generator",
+                      text).replace("<skills>", ".agents/skills")
+    if key == "maintain-verification-skill":
+        text = re.sub(r"usually `verify-\*/` in the project's skill folder: [^)]+", "usually `.agents/skills/verify-*/`", text)
+    if key == "ketchup":
+        text = text.replace(" (Cursor) or your harness's charting tool", "").replace(
+            " (`/visualize` in Cursor, or your harness's charting tool)", " using an available charting tool")
+    if key == "no-prose":
+        text = re.sub(r"`CLAUDE.md`, your harness's rules and skills folders [^)]+\)",
+                      "project rules and `.agents/skills/**`", text)
+    if key == "reflect":
+        text = re.sub(r"It is in the active workspace's session directory: .*?Never read", "Never read", text)
+        text = re.sub(r"show its destination: .*?After approval", "show its destination in the approved "
+                      "project or personal skills directory. After approval", text)
     for anchor, replacement in EDITS.get(key, []):
         if text.count(anchor) != 1:
             raise ValueError(f"Review upstream change in {key}: {anchor}")
@@ -232,7 +251,7 @@ def normalize(key, text, names):
         " and `CLAUDE.md`": "",
         ".cursor/skills": ".agents/skills",
         "`/visualize`": "an available local visualization tool",
-        "/verify-<app>": "$verify-<app>",
+        " /verify-<app>": " $verify-<app>",
         "/loop": "a bounded local loop",
         "todolist": "plan",
         "Run them in parallel": "Run them in sequence",
@@ -287,11 +306,13 @@ def convert(path, text, names):
     return text.replace("@cursor-skill/", "@pstack-codex/")
 
 
-def build(output, check=False):
-    tracked = subprocess.check_output(["git", "ls-files", "-z", "skills", "LICENSE"], cwd=SOURCE)
-    files = [Path(p) for p in tracked.decode().split("\0") if p]
+def build(output, check=False, records=None):
+    records = sources.inputs() if records is None else records
+    files = sorted(Path(p) for p in records if p == "LICENSE" or p.startswith("skills/"))
     names = sorted(p.parent.name for p in files if p.name == "SKILL.md")
     expected = set()
+    projected = {str(p) for p in files} | {p for p in NATIVE if p.startswith("skills/")}
+    sources.validate(projected | {f"skills/{name}/agents/openai.yaml" for name in names})
 
     def emit(path, data, executable=False):
         target = output / path
@@ -314,16 +335,19 @@ def build(output, check=False):
         else:
             expected.add(Path(native))
     for path in files:
-        if (str(path) in NATIVE or "test" in path.parts or ".test" in path.name
+        if (str(path) in NATIVE or "test" in path.parts[2:] or ".test" in path.name
                 or path.name in {"bootstrap.ts", "types.compile.ts", "tsconfig.json"}):
             continue
-        source = SOURCE / path
+        if path.name == "openai.yaml":
+            if path.parent.name != "agents" or len(path.parts) != 4 or path.parts[1] not in names:
+                raise ValueError(f"unexpected policy: {path}")
+            continue  # all skills get the stricter local policy, even when the mirror omits it
         if path.name == "SKILL.md":
             emit(path.parent / "agents/openai.yaml", POLICY.encode())
-        text = source.read_text()
+        text, executable = records[str(path)]
         if path.name != "LICENSE":
             text = convert(path, text, names)
-        emit(path, text.encode(), bool(source.stat().st_mode & 0o111))
+        emit(path, text.encode(), executable)
     extras = {p.relative_to(output) for p in output.rglob("*") if p.is_file()} - expected
     if extras:
         raise ValueError(f"Review unexpected plugin files: {sorted(extras)[:5]}")

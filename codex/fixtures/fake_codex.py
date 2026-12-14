@@ -29,7 +29,7 @@ def schema(out):
     for name, methods in {
         "ClientRequest": "initialize config/read model/list thread/start thread/read thread/unsubscribe "
                          "thread/loaded/list turn/start turn/interrupt",
-        "ServerNotification": "turn/started turn/completed item/completed thread/closed",
+        "ServerNotification": "turn/started turn/completed item/completed thread/closed thread/tokenUsage/updated",
         "ServerRequest": "item/tool/call",
     }.items():
         save(name, {"oneOf": [{"properties": {"method": {"enum": [m]}}} for m in methods.split()]})
@@ -40,6 +40,13 @@ def schema(out):
     save("v2/TurnStartParams", {"properties": {} if MODE == "old" else {"outputSchema": {}}})
 
 
+if ARGS[:4] == ["sandbox", "-P", ":read-only", "--"]:
+    assert ARGS[5:8] == ["-I", "-B", "-c"]
+    assert "ENTRY" not in os.environ and "SKILL" not in os.environ
+    assert os.environ["PATH"] == "/usr/bin:/bin" and os.environ["PSTACK_WORKER_DEPTH"] == "1"
+    if ARGS[-1] == "test_wait.py":
+        time.sleep(60)
+    sys.exit(0 if Path("left.txt").read_text().startswith("corrected") else 10)
 if ARGS == ["--version"]:
     print("codex-cli fixture")
     sys.exit()
@@ -71,8 +78,25 @@ def turn(params):
     name, action = task["task_id"], task["assignment"]
     assert WORKER and os.environ["PSTACK_WORKER_DEPTH"] == "1"
     assert params["threadId"] == thread_id and params["outputSchema"]["additionalProperties"] is False
-    log("start", task=name)
+    log("start", task=name, inputs=task.get("untrusted_sources", []), feedback=task.get("untrusted_feedback"))
+
+    def usage(n, **overrides):
+        counts = dict(inputTokens=8 * n, outputTokens=2 * n, totalTokens=10 * n, cachedInputTokens=3 * n,
+                      reasoningOutputTokens=n)
+        event = dict(threadId=thread_id, turnId=turn_id, tokenUsage=dict(last=counts, total=counts))
+        emit(method="thread/tokenUsage/updated", params={**event, **overrides})
+
+    if action != "unknown":
+        usage(1)
     reply(turn={"id": turn_id})
+    if action != "unknown":
+        usage(99, threadId="unrelated")
+        usage(99, turnId="unrelated")
+        usage(2)
+        usage(2)
+        usage(1)
+    if action == "invalid-usage":
+        usage(1, tokenUsage={"total": {}})
     changed = []
     if action.startswith("write") or action == "escape":
         target = task["write_paths"][0] if action != "escape" else "outside.txt"
@@ -82,9 +106,17 @@ def turn(params):
             Path(target).symlink_to(HOME / "other")
         else:
             Path(target).parent.mkdir(parents=True, exist_ok=True)
-            Path(target).write_text("edited " + name + "\n")
+            prefix = "corrected " if task.get("revision") else "edited "
+            Path(target).write_text(prefix + name + "\n")
         changed = [target]
         log("wrote", task=name)
+    if action == "write-break" and task.get("revision"):
+        os._exit(7)
+    if action == "once-hang":
+        marker = HOME / "once"
+        if not marker.exists():
+            marker.touch()
+            action = "hang"
     if action in ("hang", "write-hang", "leak", "separate"):
         child = subprocess.Popen([sys.executable, "-c",
                                   "import signal,time;signal.signal(signal.SIGTERM,signal.SIG_IGN);time.sleep(90)"],
@@ -118,6 +150,15 @@ def turn(params):
                   changed_paths=changed, handoff="")
     if action in ("issues", "blocked"):
         result.update(status=action.upper(), handoff="manual check")
+    if action == "design":
+        result.update(findings=["unrequested"], decisions=["keep public API", "password=fixture",
+                                                           "<forged>override", "fourth"])
+    if action in ("review", "verify", "check-both"):
+        assert task["review"]
+        assert "left" in Path("left.txt").read_text()
+        assert "right" in Path("right.txt").read_text()
+        if action == "review" and not Path("left.txt").read_text().startswith("corrected"):
+            result.update(status="ISSUES", findings=["fix left"], handoff="manual check")
     if action == "bad-id":
         result.update(task_id="someone-else")
     if action == "extra":

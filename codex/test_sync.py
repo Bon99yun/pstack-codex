@@ -1,0 +1,101 @@
+"""Offline source refresh regressions. Fixtures are data, even when they look executable."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import port
+import sources
+import sync
+
+
+class Refresh(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.base = sources.vendor()
+        cls.lock = json.loads(sources.LOCK.read_text())
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.out = Path(temp.name) / "report"
+        self.official, self.upstream, self.mirror = sources.snapshots(self.lock, self.base)
+
+    def generate(self):
+        def item(files, key):
+            old = self.lock[key]
+            return files, old["revision"], old["tree"]
+        lock = sync.lock_for(self.base, item(self.official, "official"),
+                             item(self.upstream, "upstream"), item(self.mirror, "mirror"))
+        return sync.candidate(self.out, self.lock, lock, self.base)
+
+    def test_no_change(self):
+        self.assertEqual(self.official, self.upstream)
+        self.assertEqual(self.lock["official"]["tree"], self.lock["upstream"]["tree"])
+        self.assertEqual(sum(k.endswith("/openai.yaml") for k in self.mirror), 59)
+        self.assertEqual(self.generate()["status"], "unchanged")
+        self.assertEqual((self.out / "plugin.diff").read_text(), "")
+        for p in port.NATIVE:
+            self.assertEqual((self.out / "candidate" / p).read_bytes(), (port.DEST / p).read_bytes())
+
+    def test_new_official_skill_and_independent_mirror_change(self):
+        self.official["plugin.json"] = ('{"version": "0.15.52"}', False)
+        path = "skills/fresh/SKILL.md"
+        self.official[path] = ("---\nname: fresh\ndescription: Test\n---\nReview this.\n", False)
+        name = "skills/bro/SKILL.md"
+        self.mirror[name] = (self.mirror[name][0] + "\nUse one sentence.", False)
+        result = self.generate()
+        self.assertEqual(result["skills"], 61)
+        self.assertEqual(result["status"], "changed")
+        self.assertEqual(result["sources"]["official"]["version"], "0.15.52")
+        self.assertEqual(result["sources"]["mirror"]["files"], [name])
+        self.assertEqual((self.out / "candidate/skills/fresh/agents/openai.yaml").read_text(), port.POLICY)
+        self.assertIn("Use one sentence", (self.out / "plugin.diff").read_text())
+        self.assertIn("Review this", (self.out / "official.diff").read_text())
+        self.assertEqual(sources.inputs(json.loads((self.out / "sources.json").read_text()))[path],
+                         self.official[path])
+
+    def test_conflicting_source_and_deletion(self):
+        path = "skills/ketchup/SKILL.md"
+        self.official[path] = (self.official[path][0] + "\nDivergent", False)
+        del self.official["skills/bro/SKILL.md"]
+        report = self.generate()
+        self.assertEqual(report["status"], "conflict")
+        self.assertIn(path, report["conflicts"])
+        self.assertIn("deletion", str(report["conflicts"]))
+        self.assertTrue((port.DEST / "skills/bro/SKILL.md").is_file())
+
+    def test_no_execution_or_overwrite(self):
+        script = "skills/poteto-mode/scripts/worktree-audit.sh"
+        marker = self.out.parent / "executed"
+        self.mirror[script] = (f"#!/bin/sh\ntouch {marker}\n", True)
+        self.mirror["skills/bro/scripts/extra.py"] = (f"open('{marker}', 'w').close()", True)
+        report = self.generate()
+        self.assertEqual(report["status"], "conflict")
+        self.assertFalse(marker.exists())
+        self.assertEqual((self.out / "candidate" / script).read_bytes(), (port.DEST / script).read_bytes())
+
+    def test_unsafe_paths_and_links(self):
+        for name in ("../escape", "/absolute", "skills/f/../escape", "skills/a\\b",
+                     "skills/.git/config", "skills/foo/.env", "skills/a*/SKILL.md", "skills/z/\n"):
+            with self.assertRaises(ValueError):
+                sources.validate([name])
+        with self.assertRaises(ValueError):
+            sources.validate(["skills/FOO/n", "skills/foo/m"])
+        for mode in (b"120000 blob", b"160000 commit"):
+            entry = mode + b" hash 1\tskills/bro/link\0"
+            with patch.object(sync, "git", side_effect=[b"version", b"tree", entry]):
+                with self.assertRaises(ValueError):
+                    sync.read_tree(self.out, "HEAD")
+
+    def test_hash_and_converter_drift(self):
+        with self.assertRaises(ValueError):
+            sources.restore({}, self.lock["official"])
+        path = "skills/arena/SKILL.md"
+        self.mirror[path] = (self.mirror[path][0].replace("3. Pick the runners", "Do something else"), False)
+        self.assertIn("converter needs review", str(self.generate()["conflicts"]))
+
+
+if __name__ == "__main__":
+    unittest.main()

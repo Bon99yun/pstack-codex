@@ -7,4 +7,4 @@ Work directly and sequentially by default. Never delegate unless the user explic
 
 # Exhaust the Design Space
 
-It also applies to product design decisions where user experience depends on feel, not logic.
+Compare two or three competing prototypes side by side. Use sketches when writes are outside scope. This also applies to product design decisions where user experience depends on feel, not logic.

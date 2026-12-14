@@ -175,12 +175,17 @@ def snapshot(tree, paths, selected=None):
     return names, patch
 
 
+def patch_path(folder, row):
+    suffix = f".{row['revision']}" if row.get("revision") else ""
+    return folder / (row["id"] + suffix + ".patch")
+
+
 def collect(root, folder, state, row):
     tree = folder / "trees" / row["id"]
     check_tree(root, tree, state["owner"], row)
     names, patch = snapshot(tree, row["write_paths"])
     if patch:
-        atomic(folder / (row["id"] + ".patch"), patch)
+        atomic(patch_path(folder, row), patch)
         row["patch_sha256"] = digest(patch)
     row["changes"] = names
     return names
@@ -188,12 +193,12 @@ def collect(root, folder, state, row):
 
 def saved_patch(folder, row):
     require(row.get("patch_sha256"), "no reviewed patch available")
-    raw = private(folder / (row["id"] + ".patch")).read_bytes()
+    raw = private(patch_path(folder, row)).read_bytes()
     require(digest(raw) == row["patch_sha256"], "saved patch changed")
     return raw
 
 
-def transfer(action, root, folder, state, row, save):
+def transfer(action, root, folder, state, row, save, recheck=None):
     """Keep a recoverable patch and refuse to overwrite even unstaged local changes."""
     def check_destination():
         require(identity(root) == state["owner"], "project or revision changed")
@@ -213,8 +218,13 @@ def transfer(action, root, folder, state, row, save):
         row["transfer"] = "applying"
         save()
         check_destination()
+        if recheck:
+            recheck()
         require(not dirty(root, *row["changes"]), "checkout changed during apply")
         git(root, "apply", "-", data=patch)
+        if recheck:
+            require(snapshot(root, row["write_paths"]) == (row["changes"], patch),
+                    "inspect applied files, checkout differs from verified bundle")
         row["transfer"] = "applied"
     else:
         require(not row.get("removed") and row.get("transfer") != "applying",

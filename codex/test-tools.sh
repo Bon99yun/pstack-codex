@@ -15,6 +15,16 @@ done
 cd "$HOME/poteto-mode/scripts"
 upstream="$root/../pstack/skills/poteto-mode/scripts/watch-pr"
 cp "$upstream/"*.test*.ts "$upstream/types.compile.ts" "$upstream/tsconfig.json" watch-pr/
+# Reuse the two reviewed mirror regressions on top of the vendor suite.
+python3 -B -c '
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import sources
+records = sources.inputs()
+for name in ("cli.test.ts", "github.test.ts"):
+    Path("watch-pr", name).write_text(records["skills/poteto-mode/scripts/watch-pr/" + name][0])
+' "$root"
 bun install --ignore-scripts --frozen-lockfile
 bun test watch-pr
 bun run tsc --project watch-pr/tsconfig.json --noEmit --strict

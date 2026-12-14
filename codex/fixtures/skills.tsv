@@ -1,0 +1,60 @@
+architect	Choose a boundary for editing a profile	trace every system	sketch two different shapes
+arena	Compare two designs against a frozen rubric	rubric	Produce alternatives sequentially yourself
+automate-me	Distill approved writing examples	user-selected project examples	After approval write
+benchmark-checklist	Validate an export speed claim	Write down the claim	one run
+blast-radius	Check indirect breakage from an API change	Find what a change breaks	breakage grep
+bro	Simplify the last reply	Restate your last message	Stop using jargon
+correct	Prevent repeated review mistakes	Find the mistake classes	recent commits
+create-formal-verification-skill	Check whether retries can lose state	Choose the target from the code	model checker
+create-verification-skill	Design an app verification harness	.agents/skills/verify-<app>/SKILL.md	Never weaken the journey
+figure-it-out	Plan an unfamiliar investigation	design one	sequence of phases
+how	Explain the save path from its entry point	Trace the user's question yourself	follow one real input
+in-your-own-words	Restate the problem we are solving	user's goals	problem they're trying to solve
+interrogate	Try to disprove this proposed change	Do not apply fixes	failure hypotheses
+ketchup	Catch me up on this chat	Keep this turn read-only	Never invent a number
+ketchup-video	Storyboard the work from captured evidence	short subtitled video	Each slide makes one point
+maintain-formal-verification-skill	Audit formal checks after code drift	Give each check one outcome	in sync
+maintain-verification-skill	Find missing coverage in the existing feature map	Review each feature sequentially	Only the main session drives
+make-bot-ui	Design a local webhook preview	Bind to loopback	Never proxy arbitrary destinations
+no-comments	Audit comments and protected exceptions	Default to a read-only audit	Keep uncertain constraints
+no-prose	Audit unenforced prose rules	replace enforceable rules	Classify each individual claim
+poteto-help	Recommend a workflow for debugging	Answer without starting	one copyable prompt
+poteto-mode	Route this bug fix to a playbook	Keep ownership here	Never duplicate a running
+principle-attack-the-premise	Revisit two failed fixes	Write the premise down	premise is written down and tested
+principle-boundary-discipline	Choose where to validate CLI input	where data crosses	crossing a boundary
+principle-build-the-lever	Make a migration reproducible	deterministic tool	smallest script
+principle-encode-lessons-in-structure	Choose an enforceable guard for a repeat mistake	add an example	only use the structural fix
+principle-exhaust-the-design-space	Compare novel interaction ideas	competing prototypes side by side	Use sketches
+principle-experience-first	Cut low-value controls	user delight	Every feature
+principle-explain-the-number	Assess a noisy benchmark	Write the decision	noise floor
+principle-fix-root-causes	Locate the first fault behind an error	first place	always-on signal
+principle-foundational-thinking	Plan data storage before behavior	Get the data shape	trace every access
+principle-guard-the-context-window	Bound a large investigation	Limit files per phase	set turn budgets
+principle-laziness-protocol	Remove redundant choices	one source of truth	Minimize the diff
+principle-make-operations-idempotent	Design safe restart after interruption	converge	previous run crashed
+principle-migrate-callers-then-delete-legacy-apis	Retire a private API	Update tests to assert the new contract	No external users
+principle-minimize-reader-load	Reduce navigation and state changes	Collapse layers	Shrink state scope
+principle-model-the-domain	Replace branches with domain types	Encode the domain	invalid states unrepresentable
+principle-never-block-on-the-human	Choose the next reversible step	Approval and sandbox limits	Reversibility alone grants no permission
+principle-outcome-oriented-execution	Define completion for a large refactor	verifiable end state	static and runtime verification
+principle-prove-it-works	Confirm the actual artifact	real thing directly	Script the check
+principle-redesign-from-first-principles	Reconsider a bolted-on design	foundational assumption	preserving option value
+principle-separate-before-serializing-shared-state	Isolate concurrent output files	one shared object	serialize access structurally
+principle-sequence-verifiable-units	Order a risky migration	do not advance	failing test first
+principle-subtract-before-you-add	Simplify before adding new behavior	remove complexity first	no novel content
+principle-test-behavior-not-implementation	Plan an observable regression test	users of the code can observe	survives the second
+principle-type-system-discipline	Prevent mixing unrelated IDs	compiler reject impossible states	Brand semantic primitives
+recall	Rebuild project history from a handoff	Do not scan home directories	Verify PR and ticket states
+reflect	Identify an approved skill improvement	explicitly provided records	Never edit a skill under
+reframe	Explain the vocabulary for our design	Give 8 to 12 terms	neighboring fields
+setup-pstack	Review routing and permissions	Never inspect credentials	Stop on an unsupported override
+sharpen	Make this research prompt more rigorous	rawest material	rewrite my prompt
+show-me-your-work	Plan a decision trail	one row per decision	Never scan the session store
+statechart	Explain how a model moves between states	TLA+	Automatic provisioning is off
+swarm	Partition frontend and backend checks	Process every slice yourself in order	Keep shared writes with a single owner
+tdd	Reproduce the regression before fixing it	before changing production code	smallest observable reproduction
+teach	Explain what the cache does and why	Start with a plain definition	Let `how` and `why`
+technical-writing	Edit for a tired engineer	Cut every word	Use the short
+typescript-best-practices	Model union variants in TypeScript	type-system-discipline	Discriminated unions
+unslop	Remove filler in a product announcement	Scan for the patterns	Preserve meaning
+why	Explain a threshold from project history	commits and PR discussions	mark your own inferences

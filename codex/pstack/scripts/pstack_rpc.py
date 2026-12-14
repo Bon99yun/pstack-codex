@@ -115,7 +115,7 @@ class Session:
             if msg.get("id") == self.sequence:
                 require("result" in msg and "error" not in msg, f"Codex rejected {method}")
                 return msg["result"]
-            if msg.get("method") in ("item/completed", "turn/completed"):
+            if msg.get("method") in ("item/completed", "turn/completed", "thread/tokenUsage/updated"):
                 self.early.append(msg)
 
     async def config(self, root):
@@ -148,7 +148,7 @@ class Session:
         require(Path(reply["cwd"]).resolve() == cwd, "Codex selected another working directory")
         return reply
 
-    async def turn(self, tid, prompt, record):
+    async def turn(self, tid, prompt, record, usage):
         reply = await self.call("turn/start", {
             "threadId": tid, "input": [{"type": "text", "text": prompt, "text_elements": []}],
             "outputSchema": SCHEMA,
@@ -162,6 +162,8 @@ class Session:
             params = event.get("params") or {}
             if params.get("threadId") != tid:
                 continue
+            if event.get("method") == "thread/tokenUsage/updated" and params.get("turnId") == turn_id:
+                usage(params.get("tokenUsage"))
             if event.get("method") == "item/completed" and params.get("turnId") == turn_id:
                 item = params["item"]
                 if item["type"] == "agentMessage":
@@ -172,6 +174,8 @@ class Session:
                 continue
             self.active = None
             turn = params["turn"]
+            if turn["status"] in ("completed", "failed"):
+                usage(None, final=True)
             if turn["status"] == "failed":
                 raise Transient("Codex turn failed")
             require(turn["status"] == "completed" and not turn.get("error"), "incomplete Codex turn")

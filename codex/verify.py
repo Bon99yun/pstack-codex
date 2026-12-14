@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import port
+import sources
 
 
 @contextmanager
@@ -39,15 +40,19 @@ def capture(respond=None):
             item = text if isinstance(text, dict) else {
                 "type": "message", "role": "assistant", "id": "m0",
                 "content": [{"type": "output_text", "text": text}]}
+            usage = dict(input_tokens=12, input_tokens_details={"cached_tokens": 4}, output_tokens=3,
+                         output_tokens_details={"reasoning_tokens": 1}, total_tokens=15)
             for event in [
                 {"type": "response.created", "response": {"id": "r0"}},
                 {"type": "response.output_item.done", "item": item},
-                {"type": "response.completed", "response": {"id": "r0"}},
+                ({"type": "response.completed", "response": {"id": "r0", "usage": usage}} if text is not None else
+                 {"type": "response.failed", "response": {"id": "r0", "status": "failed",
+                  "error": {"code": "invalid_request_error", "message": "synthetic refusal"}}}),
             ]:
                 self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread = threading.Thread(target=server.serve_forever, args=(0.03,), daemon=True)
         thread.start()
         try:
             yield requests, server.server_port
@@ -56,8 +61,8 @@ def capture(respond=None):
             thread.join()
 
 
-def invoke(sandbox, env, prompt):
-    with capture() as (requests, port):
+def invoke(sandbox, env, prompt, fail=False):
+    with capture((lambda _: None) if fail else None) as (requests, port):
         result = subprocess.run([
             "codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
             "-c", 'model_provider="fixture"',
@@ -66,6 +71,9 @@ def invoke(sandbox, env, prompt):
             "-c", 'model_providers.fixture.wire_api="responses"',
             prompt,
         ], cwd=sandbox, env=env, timeout=25, text=True, capture_output=True)
+        if fail:
+            assert result.returncode and requests and "synthetic refusal" in result.stderr
+            return json.dumps(requests[0]["input"], ensure_ascii=False)
         if result.returncode:
             raise ValueError(result.stderr[-1200:])
         assert len(requests) == 1 and "fixture" in result.stdout
@@ -73,10 +81,58 @@ def invoke(sandbox, env, prompt):
 
 
 PLUGIN = "pstack@pstack-codex"
-SKILLS = {p.parent.name for p in (port.SOURCE / "skills").glob("*/SKILL.md")}
+SKILLS = {Path(p).parent.name for p in sources.inputs() if p.endswith("/SKILL.md")}
+CASES = [line.split("\t") for line in (port.HERE / "fixtures/skills.tsv").read_text().splitlines()]
+LEAK = re.compile(r"(?i)\bclaude\b|\bcursor\b|\b(?:AskUserQuestion|TaskOutput|TodoWrite|BashTool|"
+                  r"AskQuestion|subagent_type|generalPurpose|run_in_background|invoke_subagent)\b|"
+                  r"\x60(?:Agent|Task|Bash|Read|Edit|Write|MultiEdit|Glob|Grep)\x60|~/.codex/sessions|"
+                  r"spawn (?:all|each|one|a|N)\b|(?:always|automatically) delegate|skills\$verify")
+
+
+def contract(name, text, steps):
+    gates = ("Work directly and sequentially by default.",
+             "Never delegate unless the user explicitly requests agents for this task and the session allows it.",
+             "Stay within requested writes and sandbox permissions.",
+             "External writes, commits, installs and destructive actions need specific authorization.")
+    assert all(gate in text for gate in gates), name
+    assert port.RULE in text and not LEAK.search(text), (name, LEAK.search(text))
+    body = text.split(port.RULE, 1)[1]
+    assert all(step in body for step in steps), (name, steps)
+
+
+def check_contracts(root):
+    assert len(CASES) == len(SKILLS) == 60 and {r[0] for r in CASES} == SKILLS
+    for name, prompt, step, proof in CASES:
+        assert prompt.strip() and step != proof
+        text = (root / "skills" / name / "SKILL.md").read_text()
+        contract(name, text, (step, proof))
+        # Negative controls must actually detect missing behavior and conflicting tool instructions.
+        for broken in (text.replace(step, ""), text.replace(proof, ""), text.replace(port.RULE, ""),
+                       text.replace("specific authorization", "no authorization"),
+                       text + "\nSpawn all agents via TaskOutput", text + "\nAlways delegate"):
+            try:
+                contract(name, broken, (step, proof))
+            except AssertionError:
+                continue
+            raise AssertionError("undetected contract mutation: " + name)
+
+
+def check_injection(work, env, cached):
+    for name, prompt, step, proof in CASES:
+        payload = invoke(work, env, f"$pstack:{name} {prompt}. No agents. Read only.")
+        assert re.findall(r"<name>pstack:([\w-]+)</name>", payload) == [name], name
+        record = (cached / "skills" / name / "SKILL.md").read_text()
+        assert json.dumps(record.strip(), ensure_ascii=False)[1:-1] in payload, name
+        contract(name, record, (step, proof))
+    for prompt in ("Explain how the project works.", "Split this into independent reviews.",
+                   "$pstack:not-a-skill inspect the project"):
+        assert "<name>pstack:" not in invoke(work, env, prompt)
+    assert "<name>pstack:how</name>" in invoke(work, env, "$pstack:how fixture failure", fail=True)
+    print("60 explicit workflows, 3 no-injection controls and synthetic failure verified")
 
 
 def check_files(root):
+    check_contracts(root)
     skills = root / "skills"
     assert (root / "LICENSE").read_bytes() == (port.SOURCE / "LICENSE").read_bytes()
     assert {p.parent.name for p in skills.glob("*/SKILL.md")} == SKILLS
@@ -216,18 +272,7 @@ def smoke(source, ref):
         # Verify the installed bytes and executable bits against this checkout too.
         port.build(cached, check=True)
         check_server(work, env, cached)
-        for name, marker in [
-            ("how", "Trace the user's question yourself"),
-            ("swarm", "Process every slice yourself in order"),
-            ("arena", "Produce alternatives sequentially yourself"),
-            ("poteto-mode", "Keep ownership here"),
-        ]:
-            context = invoke(work, env, f"$pstack:{name} inspect the project. No agents. Read only.")
-            assert f"<name>pstack:{name}</name>" in context and marker in context
-            assert "Never delegate unless the user explicitly requests" in context
-        plain = invoke(work, env, "Explain how the project works.")
-        assert "pstack:how" not in plain and "<name>pstack:" not in plain
-        print("codex exec injected 4 explicit workflows and no implicit pstack skill (mock responses)")
+        check_injection(work, env, cached)
         check_commands(work, env, cached)
         cli("remove", PLUGIN)
         cli("marketplace", "remove", "pstack-codex")

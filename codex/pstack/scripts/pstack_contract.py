@@ -16,6 +16,8 @@ except ImportError:  # Python 3.9 and 3.10
 from jsonschema import Draft202012Validator
 
 from pstack_protocol import Refusal, require
+from pstack_flow import redact, validate_graph
+from pstack_usage import validate_prices
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = json.loads((ROOT / ".codex-plugin/plugin.json").read_text())
@@ -154,7 +156,8 @@ def routes(value):
 def plan_from(path):
     plan = read_json(path)
     require(isinstance(plan, dict) and {"id", "tasks"} <= plan.keys() <= {
-        "id", "tasks", "max_parallel", "max_depth", "timeout_seconds", "routes"}, "invalid plan fields")
+        "id", "tasks", "max_parallel", "max_depth", "timeout_seconds", "routes", "integration",
+        "prices", "budget"}, "invalid plan fields")
     identifier(plan["id"])
     bounded(plan.setdefault("max_parallel", 1), 1, 8, "max_parallel")
     bounded(plan.setdefault("max_depth", 1), 0, 1, "max_depth")
@@ -165,7 +168,7 @@ def plan_from(path):
     ids, scopes = set(), []
     for task in tasks:
         require(isinstance(task, dict) and {"id", "role", "prompt"} <= task.keys() <= {
-            "id", "role", "prompt", "write_paths", "idempotent", "retries", "model", "effort"},
+            "id", "role", "prompt", "write_paths", "idempotent", "retries", "model", "effort", "depends_on", "inputs"},
             "invalid task fields")
         name = identifier(task["id"])
         require(name not in ids, "duplicate task id")
@@ -186,6 +189,8 @@ def plan_from(path):
         safe = task.setdefault("idempotent", False)
         require(type(safe) is bool and not (safe and paths) and (not retry or safe),
                 "only explicitly idempotent read-only tasks can retry")
+    validate_graph(plan)
+    validate_prices(plan)
     return plan
 
 
@@ -197,6 +202,9 @@ def task_route(plan, task):
 def result_from(text, name, changes):
     require(isinstance(text, str) and len(text.encode()) <= 32768, "missing or oversized final result")
     data = decode(text)
+    if isinstance(data, dict):
+        for field in ("findings", "decisions"):
+            data.setdefault(field, [])  # accept legacy six-field results
     require(VALIDATOR.is_valid(data), "result does not match result.json")
     require(data["task_id"] == name and data["summary"].strip(), "wrong task id or empty summary")
     proof = data["evidence"]
@@ -204,4 +212,8 @@ def result_from(text, name, changes):
             "missing result evidence")
     require(data["status"] == "PASS" or data["handoff"].strip(), "missing handoff")
     require(sorted(data["changed_paths"]) == sorted(changes), "reported paths differ from Git")
+    for field in ("summary", "handoff"):
+        data[field] = redact(data[field])
+    for field in ("findings", "decisions", "evidence"):
+        data[field] = [redact(s) for s in data[field]]
     return data

@@ -28,7 +28,7 @@ Open a plan with one entry per phase before launching anything.
 
 Process every slice yourself in order, collecting the same report per slice. Only with an explicit user request for agents and available tools may independent slices run concurrently under the protocol. Keep shared writes with a single owner. Preserve the requested base SHA. Mark sequential comparisons as such, with no parallel timing or independent-review claim.
 
-For an explicitly requested managed CLI run use [RUNS.md](../../RUNS.md) and the [launcher](../../scripts/pstack_codex.py). Validate the approved plan with check before run. Use status and the per-task evidence for aggregation. Follow the recorded handoff on failure. Never launch the same slices separately.
+For an explicitly requested managed CLI run use [RUNS.md](../../RUNS.md) and the [launcher](../../scripts/pstack_codex.py). Validate the approved plan with check before run. Use depends_on and explicit inputs for handoffs. For integrated reviews use the combined checkout. Check usage and status before any retry. Follow the recorded handoff on failure. Never launch the same slices separately.
 
 Every brief stands alone. Include the goal, scope, exact slice or race arm, how to verify, and what to report. Reports use `PASS`, `ISSUES`, or `BLOCKED` with evidence. A worker that can prove a defect reports `ISSUES` and lists every issue it can prove, not only the first.
 

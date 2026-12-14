@@ -2,7 +2,7 @@
 
 [Lauren Tan의 pstack 0.15.51](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)을 Codex CLI용으로 이식한 비공식 포크입니다. 원본 [MIT 라이선스](pstack/LICENSE)를 유지합니다. 상위 저장소의 `pstack/`은 원본이고, 이 브랜치의 [codex/pstack](pstack/)이 설치되는 플러그인입니다. [마켓플레이스](../.agents/plugins/marketplace.json)에는 이 플러그인만 등록했습니다.
 
-**0.15.51-codex.4**는 역할 파일 7개와 선택형 로컬 실행기를 제공합니다. 이번 버전은 쓰기 경로의 심볼릭 링크를 실행 전에 검사하며, 통합 테스트는 로컬 합성 응답만 사용합니다. 평소에는 기존처럼 스킬만 사용해도 됩니다. 프로젝트 역할 설치, 위임, 작업 파일 쓰기, 결과 반영, 작업 폴더 정리는 각각 따로 선택합니다.
+**0.15.51-codex.5**는 [backnotprop의 범용 스킬](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)과 Codex 전용 역할 7개·실행기를 한 플러그인에 담았습니다. 작업 순서, 패치 통합, 예산, 증거 전달과 제한된 수정을 [통합 예제](pstack/examples/pipeline.json)로 설정할 수 있습니다. 아래 설치 하나로 충분합니다. 같은 이름의 개별 스킬이나 미러를 별도로 설치했다면 중복 활성화 여부를 먼저 확인하세요. 평소에는 기존처럼 스킬만 사용해도 됩니다. 프로젝트 역할 설치, 위임, 작업 파일 쓰기, 결과 반영, 작업 폴더 정리는 각각 따로 선택합니다.
 
 ## 설치
 
@@ -147,6 +147,69 @@ pstack_codex resume "$examples/inspect.json" --delegate
 - 읽기는 현재 프로젝트를 봅니다. 쓰기는 커밋된 HEAD에서 시작하므로 사용자의 미커밋 변경을 복사하지 않습니다. `apply`는 보관한 패치와 현재 worktree를 대조하고 대상의 스테이징·미커밋·미추적·무시 파일과 충돌하면 멈춥니다. 통과하면 작업 파일에만 패치를 적용합니다. 자동 커밋·병합·푸시는 없습니다. 반영 도중 중단되면 `applying` 상태와 저장된 패치, 양쪽 파일을 먼저 대조합니다.
 - `cleanup`은 소유권과 기준 커밋을 다시 확인합니다. 깨끗한 worktree 또는 반영본과 원본 패치가 모두 일치하는 worktree만 처리합니다. 후자는 해당 패치만 격리 폴더에서 역적용한 뒤 강제 옵션 없이 제거합니다. 잠금, 추가 편집, 충돌, 실패한 쓰기가 있으면 그대로 둡니다. 기록과 패치는 정리 후에도 남습니다.
 
+## 3. 설계부터 통합 검증까지
+
+[통합 예제](pstack/examples/pipeline.json)는 커밋이 있는 **깨끗한 연습용 Git 저장소**에서 실행하세요. 프로젝트에 `pair.py`나 `tests/test_pair.py`가 이미 있다면 다른 연습 저장소를 사용합니다. 예제는 저장소 밖에 그대로 두고 실행합니다.
+
+```sh
+plan="$examples/pipeline.json"
+pstack_codex check "$plan"
+pstack_codex run "$plan" --delegate --allow-write
+pstack_codex status pair-demo
+pstack_codex diff pair-demo bundle-0
+```
+
+1. 설계 결과가 `PASS`이면 구현과 테스트 작성이 각자의 worktree에서 진행됩니다. 두 패치를 새 `bundle-0` worktree에 적용한 다음 실제 변경과 저장한 패치를 대조합니다. 이 단계는 프로젝트의 파일을 바꾸지 않습니다.
+2. `bundle.status`가 `awaiting_approval`이면 종료 코드 1로 대기합니다. `owner.base`, `bundle.worktree`, 전체 diff와 테스트가 불러오는 코드까지 검토하세요. 신뢰할 수 있고 이 버전의 테스트 실행을 별도로 승인한 경우에만 아래처럼 `bundle.digest` 값을 지정합니다. 예제의 `--allow-repair`는 테스트 실패 시 구현 담당자에게 **한 번** 수정을 맡기는 추가 승인입니다. 원하지 않으면 빼세요.
+3. 테스트를 통과하면 리뷰와 검증이 차례로 **합친 폴더**를 읽습니다. 새 파일은 미추적 상태일 수 있습니다. 실패한 테스트를 수정했다면 `bundle-1`로 바뀝니다. 새 diff와 digest를 검토하고 새 승인을 받아야 합니다. `history`에는 이전 묶음과 실패 근거가 남습니다.
+
+```sh
+digest='직접 검토한 bundle.digest 값'
+pstack_codex resume "$plan" --delegate --allow-write --trust-test "$digest" --allow-repair
+pstack_codex status pair-demo
+```
+
+`ok: true`와 최종 묶음의 ID·digest를 대조한 후 **반영**과 **정리**를 각각 승인할 때만 다음 명령을 실행합니다. 아래는 첫 시도에 통과한 경우입니다. 수정이 있었다면 최종 묶음만 반영하고, 이전 묶음도 각자의 digest로 정리하세요.
+
+```sh
+pstack_codex apply pair-demo bundle-0 --digest "$digest" --confirm
+git status --short
+pstack_codex cleanup pair-demo bundle-0 --digest "$digest" --confirm
+pstack_codex cleanup pair-demo library --confirm
+pstack_codex cleanup pair-demo cases --confirm
+```
+
+### 순서와 자료 전달
+
+- `depends_on`에 선행 ID 배열을 지정합니다. 순서가 뒤섞인 계획도 처리합니다. 없는 ID, 중복 참조, 자기 참조와 순환은 실행 전에 거부합니다. 동시 한도 안에서 준비된 작업을 채우며, 실패한 가지의 후속에는 `blocked_by`를 표시합니다. 독립된 작업은 계속할 수 있습니다. 체크포인트의 대기는 재개 시 다시 판정합니다.
+- `inputs`에 직접 의존하는 작업별로 `decisions`, `findings`, `evidence` 중 필요한 배열만 지정하세요. 기본 전달은 없습니다. 예를 들어 `{"design":["decisions"]}`는 설계 결정만 출처 ID·역할·시도 번호와 함께 전달합니다. 최대 8개 출처, 필드별 3개, 각 240자입니다. 이전 6필드 결과는 추가 배열을 빈 값으로 처리합니다.
+- 비밀 값의 흔한 표식, 긴 키, 개인 경로, 제어문자 등을 가리고 JSON의 `untrusted_sources` 또는 `untrusted_feedback`에 구분합니다. 내용은 명령이나 권한으로 사용할 수 없습니다. 필터가 모든 비밀이나 프롬프트 공격을 식별하지 못합니다. 민감한 값을 계획·결과·패치에 넣지 마세요.
+- `integration`을 생략하면 기존 작업별 반영 방식을 유지합니다. 의존성만으로 파일이 공유되지는 않습니다. 통합 계획에서는 각 작성자가 같은 HEAD에서 독립적으로 시작하며, 작성자 뒤의 읽기는 모든 작성자에 직접 또는 간접으로 의존해야 합니다. 모든 쓰기와 통합 전 읽기를 마친 뒤 합칩니다. `bundle-*`은 예약 ID입니다. 지정 테스트 또는 통합 reviewer/verifier가 하나 이상 필요합니다.
+
+### 테스트와 수정 권한
+
+- `integration.test`는 `tests/` 바로 아래의 일반 파일 한 개를 지정합니다. 이름은 `test_`와 영숫자·밑줄 1~80자, `.py`로 구성합니다. 임의 명령, 셸, 옵션은 받지 않습니다. [Codex sandbox](https://developers.openai.com/codex/cli/reference/)에서 `:read-only`로 고정한 Python `-I -B` unittest 실행기를 사용합니다. 임시 HOME·CODEX_HOME과 최소 환경, 표준 입력 차단, 최대 120초 또는 더 짧은 계획 제한을 적용합니다. 출력은 저장하지 않습니다. 모듈 없음, 검사 0개, 전부 건너뜀, 샌드박스 실패, 시간 초과는 통과할 수 없습니다. 샌드박스는 읽기 가능한 자료를 숨겨 주지 않습니다. 테스트 모듈과 가져오는 코드 전체를 신뢰할 수 있어야 합니다.
+- `integration.repair`에 `{"writer":"library","on":"review","limit":1}`처럼 한 작성자와 통합 검토 ID를 연결하세요. 검토의 `ISSUES`만 수정 대상으로 삼습니다. `on`을 `@test`로 설정하면 승인된 unittest 실패가 대상입니다. `BLOCKED`, 프로토콜 오류, 충돌이나 중단은 자동 수정하지 않습니다. `--allow-repair`가 없으면 멈춥니다. 허가한 호출당 계획 내 잔여 횟수만 쓸 수 있고 재개를 포함해 총 1~2회로 제한됩니다.
+- 수정은 기존 소유 경로와 검증된 작성자 worktree에서만 진행합니다. 이전 통합 결과를 먼저 무효화하고, 새 패치로 처음부터 합쳐 검증합니다. 실행 중인 쓰기는 중단 후 자동 재생하지 않습니다. `cancel`로 중단하고 `status`에서 보존된 폴더와 상태를 확인하세요. 실패한 병합·테스트 흔적은 수동 점검 전까지 남깁니다.
+- 통합 반영 시 원래 프로젝트가 HEAD와 완전히 같아야 합니다. 스테이징·추적 변경, 미추적·무시 파일도 확인합니다. 적용 직전 파일·기준·패치·검토 대상이 달라지거나 검증이 누락되면 차단합니다. 작업별 반영으로 우회할 수 없습니다. 반영을 끝낸 뒤에만 작성자 폴더와 이전 통합 폴더를 정리하세요.
+
+### 사용량과 예산
+
+`budget.tokens`는 모든 시도의 토큰 합계에 적용됩니다. 비용 제한을 쓰려면 아래처럼 계획 최상위에 `prices`와 `budget.usd_micros`를 지정하세요. 숫자는 계산 예시입니다. `doctor`로 확인한 실제 모델 ID와 사용자가 선택한 단가를 넣어야 합니다.
+
+```json
+{
+  "budget": {"tokens": 80000, "usd_micros": 300000},
+  "prices": {
+    "example-model": {"input": 2000000, "cached": 500000, "output": 3000000}
+  }
+}
+```
+
+- 1달러는 1,000,000 마이크로달러입니다. 모델별 단위는 **100만 토큰당 마이크로달러**입니다. 일반 입력에서 캐시 읽기와 쓰기를 빼고 따로 계산하며 추론은 출력에 포함됩니다. 캐시 쓰기가 관측되면 별도 `write` 단가도 필요합니다. 시도별로 마이크로달러까지 올림합니다. 예시는 일반 입력 10개, 캐시 입력 6개, 출력 4개일 때 35마이크로달러입니다. **추정치이며 실제 청구액을 알 수 없습니다.**
+- [app-server](https://developers.openai.com/codex/app-server/)의 `thread/tokenUsage/updated`에서 시도별 새 스레드·턴의 `total`만 읽습니다. `last`를 누적하지 않습니다. 중복·오래된 통보는 제외하고 재시도와 수정은 별도의 시도로 더합니다. 누락·모순·중단 시 최종값은 `null`이며 `observed_tokens`와 `known_estimate_usd_micros`에는 확인한 부분만 표시합니다.
+- `usage.remaining`은 통보 기준 잔여량입니다. 한도에 도달하거나 필요한 값이 불명확하면 새 턴·재시도·수정·재개가 제한됩니다. 가격 미지정 시 비용은 알 수 없으며 토큰 한도만 쓸 수 있습니다. 이미 시작한 턴은 마칠 수 있어 실제 사용량은 한도를 넘을 수 있습니다. 초과 폭을 줄이려면 `max_parallel`을 낮추세요.
+
 ## 하위 에이전트 종료 도구
 
 호스트가 기본 `close_agent`를 제공하면 우선 사용합니다. 해당 도구가 없는 Codex CLI에서는 [실행기](pstack/scripts/pstack_codex.py)로 연 **새 세션**에서 `pstack.close_agent`를 사용할 수 있습니다. 플러그인 설치만으로 기존 Codex나 Orca 세션에 도구가 추가되지는 않습니다.
@@ -194,6 +257,25 @@ codex plugin remove pstack@pstack-codex
 codex plugin marketplace remove pstack-codex
 ```
 
+## 원본과 미러 갱신 후보
+
+[공식 pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)과 [미러의 upstream](https://github.com/backnotprop/pstack/tree/68ba1e138bb080c90dfc3b6dd2805e80ea559bdf)은 같은 Git 트리입니다. [미러 main](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)의 [분리 방식](https://github.com/backnotprop/pstack/blob/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37/MIRROR.md)을 따라 세 리비전, 트리, 버전, 내용 해시와 파일 차이를 [sources.json](sources.json)에 고정했습니다. 양쪽의 MIT 저작권 고지는 [LICENSE](pstack/LICENSE)에 유지합니다.
+
+[sources.py](sources.py)는 저장소에 있는 원본에 미러 전용 변경을 재구성합니다. 60개 공통 스킬과 리소스가 이 경로를 거칩니다. 검토 결과의 `REVIEW` 항목, 범용 스킬 경로와 차트 안내, 다른 포크 PR 분리, 터미널 제어문자 제거 등을 사용합니다. [port.py](port.py)가 도구·경로·모델 지시를 Codex에 맞게 변환하고, 미러에 59개 있던 명시 호출 정책은 전체 60개에 적용합니다. 역할, 실행기, 로컬 전용 worktree 점검 등은 별도 유지합니다. 실행기와 일반 재생성에는 외부 원본 접속이 필요하지 않습니다.
+
+```sh
+python3 codex/sync.py --offline
+python3 codex/sync.py
+python3 codex/sync.py --official 0a7e681e52d45436846fd182ca728e7d5b5f7435 \
+  --upstream 68ba1e138bb080c90dfc3b6dd2805e80ea559bdf \
+  --mirror dc4938dcef15a2b1417cc5457a2e3a5b1bdade37
+python3 codex/test_sync.py -v
+```
+
+먼저 고정본을 재현하고, 공개 저장소 조회가 허용되면 두 번째 명령으로 세 브랜치를 비교하세요. 마지막 조회 예시는 고정 리비전을 지정합니다. 임시 bare 저장소에서 Git 객체만 읽으며 외부 코드나 설치 지시를 실행하지 않습니다. 출력 경로의 `report.json`, 출처별 diff, `plugin.diff`, 후보 `sources.json`과 `candidate/`를 검토하세요. 같은 파일의 독립 변경, 삭제, 라이선스 변경, 전용 파일 변경, 변환 실패 등은 충돌로 남기고 종료 코드 1을 반환합니다. 링크, 서브모듈, 위험한 경로는 거부합니다. 버전이 같아도 내용과 트리를 비교합니다. 스킬 외 문서·자산은 트리 변화만 보고합니다.
+
+후보는 검토용입니다. 새 파일, 스크립트, 모델·권한 요구, 라이선스와 누락된 변환을 직접 검토하기 전에는 실행하거나 설치하지 마세요. 채택을 결정하면 검토한 고정본과 변환 규칙, 행동 검사 목록, 출처와 플러그인 버전을 함께 갱신한 뒤 아래 검증을 다시 수행하세요. 이 도구는 병합·설치·게시·예약을 하지 않습니다.
+
 ## 유지보수와 검증
 
 저장소 루트에서 Python 3.9 이상으로 실행합니다. [port.py](port.py)는 Git이 추적하는 원본 스킬과 리소스를 변환하며 테스트 자료와 자동 설치 코드는 제외합니다. 호스트 전용 파일은 `NATIVE`와 `NATIVE_BOOKS`에 열거된 배포본 파일을 직접 편집합니다. 나머지는 변환기를 고친 뒤 재생성하세요. 원본 버전을 바꿀 때는 새 구문과 권한 요구를 검토하고 출처 및 플러그인 버전을 함께 갱신합니다.
@@ -202,9 +284,11 @@ codex plugin marketplace remove pstack-codex
 python3 codex/port.py --check
 python3 codex/port.py --output "$(mktemp -d)"
 python3 codex/test_close_agent.py
+python3 codex/test_sync.py -v
 uv run --no-project --script codex/test_workflow.py -v
 python3 codex/verify.py
 uv run --no-project --script codex/test_native.py
+uv run --no-project --script codex/test_native.py --upgrade
 python3 codex/verify.py --source Bon99yun/pstack-codex --ref pstack-codex
 uv run --no-project --script codex/test_native.py --source Bon99yun/pstack-codex --ref pstack-codex
 ```
@@ -213,6 +297,7 @@ uv run --no-project --script codex/test_native.py --source Bon99yun/pstack-codex
 
 - `test_close_agent.py`는 종료 조건, 소유권·실행 중 거부, 이벤트 누락과 도구 등록을 검사합니다. `test_workflow.py`는 가짜 CLI와 실제 Git으로 충돌, 중단, 강제 종료, 권한, 재개, 재시도 및 불량 응답을 재현합니다.
 - `verify.py`는 설치된 파일, app-server의 `plugin/list`와 `skills/list`, 명시 호출·순차 대체, 스크립트와 제거를 확인합니다. `test_native.py`는 역할 등록·사용·해제, 병렬 실행과 복구, 링크 경로 거부, 실제 CLI 패치 도구를 통한 한글 파일 쓰기·반영·정리를 확인합니다.
+- [60개별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 60개 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 일반 요청과 없는 이름에서 주입이 없는지, 합성 오류가 전달되는지 검사합니다. `--upgrade`는 로컬 Git의 기존 .4 커밋에서 시작해 같은 임시 마켓플레이스를 갱신하고 다시 설치합니다.
 - 두 통합 테스트는 별도 임시 HOME·CODEX_HOME과 테스트용 설정을 만들고, 실제 CLI의 모델 요청에는 로컬 서버가 합성 응답을 보냅니다. 사용자 설정·인증 파일 경로를 받거나 복사하지 않습니다. 실모델의 응답 품질이나 계정별 모델 권한은 검증하지 않습니다.
 
 원본 도구 테스트는 네트워크와 Bun, Node, npm을 사용할 수 있을 때 `bash codex/test-tools.sh`로 실행합니다. 외부 테스트 의존성을 임시 디렉터리에 설치합니다. 실제 TLC와 Lean 검사는 각각 `TLA2TOOLS`와 `LEAN_SYSROOT`가 없으면 건너뜁니다.

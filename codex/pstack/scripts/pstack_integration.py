@@ -1,0 +1,159 @@
+"""Detached, versioned integration bundles. No project command comes from JSON."""
+import asyncio
+import os
+import stat
+from pathlib import Path
+import sys
+import tempfile
+
+from pstack_contract import digest, encode, private, require
+from pstack_git import (check_scopes, check_tree, collect, create_tree, dirty, git, identity,
+                        safe_path, saved_patch, snapshot, transfer)
+from pstack_rpc import Unreaped
+
+
+def writers(state):
+    return [row for _, row in sorted(state["tasks"].items()) if row["write_paths"]]
+
+
+def new_bundle(state):
+    return dict(id=f"bundle-{len(state['history'])}", status="assembling",
+                write_paths=[p for row in writers(state) for p in row["write_paths"]])
+
+
+def tree_path(folder, row):
+    return private(folder / "trees", True) / row["id"]
+
+
+def checked_patch(root, folder, state, row):
+    tree = tree_path(folder, row)
+    check_tree(root, tree, state["owner"], row)
+    patch = saved_patch(folder, row) if row.get("changes") else b""
+    require(snapshot(tree, row["write_paths"]) == (row["changes"], patch),
+            "saved result or worktree changed")
+    return patch
+
+
+def fingerprint(state, bundle):
+    return digest(encode(dict(owner=state["owner"], plan=state["plan_sha256"], bundle=bundle["id"],
+                              patch=bundle["patch_sha256"],
+                              sources={r["id"]: r.get("patch_sha256") for r in writers(state)})))
+
+
+def verify(root, folder, state):
+    bundle = state["bundle"]
+    require(identity(root) == state["owner"] and fingerprint(state, bundle) == bundle["digest"],
+            "integration base or patch identity changed")
+    for writer in writers(state):
+        require(writer["status"] == "succeeded", "missing successful writer")
+        checked_patch(root, folder, state, writer)
+    checked_patch(root, folder, state, bundle)
+    return tree_path(folder, bundle)
+
+
+def assemble(root, folder, state, bundle):
+    tree = tree_path(folder, bundle)
+    create_tree(root, tree, state["owner"], bundle)
+    sources = []
+    for row in writers(state):
+        patch = checked_patch(root, folder, state, row)
+        if patch:
+            check_scopes(tree, row["changes"], state["owner"]["base"])
+            git(tree, "apply", "--check", "-", data=patch)
+            git(tree, "apply", "-", data=patch)
+            sources.append((row, patch))
+    require(sources, "no patches to integrate")
+    collect(root, folder, state, bundle)
+    for row, patch in sources:
+        require(snapshot(tree, row["write_paths"], row["changes"]) == (row["changes"], patch),
+                "combined changes differ from writer patch")
+    module = state["integration"].get("test")
+    if module:
+        info = safe_path(tree, "tests/" + module)
+        require(info is not None and stat.S_ISREG(info.st_mode), "test must be a regular file in the bundle")
+    bundle.update(digest=fingerprint(state, bundle), status="ready", worktree=str(tree))
+
+
+def publish(action, target, approval, root, folder, state, save):
+    """Only the current verified aggregate may be copied. Clean up each owner explicitly."""
+    bundle = state.get("bundle", {})
+    row = next((b for b in [bundle, *state["history"]] if b.get("id") == target), None)
+    if not row:
+        row = state["tasks"].get(target)
+        require(action == "cleanup" and row and row["write_paths"] and bundle.get("transfer") == "applied",
+                "use the verified bundle for integration, then clean up the writers")
+        row["transfer"] = "applied"
+    else:
+        require(row.get("digest") and approval == row["digest"], "confirm the exact bundle --digest")
+        if action == "apply":
+            require(row is bundle and row["status"] == "succeeded"
+                    and all(t["status"] == "succeeded" for t in state["tasks"].values()),
+                    "only the current fully verified bundle can be applied")
+            require(not state["integration"].get("test") or row.get("passed_test") == approval,
+                    "missing test approval for this revision")
+            for t in state["tasks"].values():
+                if t.get("combined"):
+                    require(t["attempts"][-1].get("digest") == approval, "stale review")
+        elif row is not bundle:
+            # Superseded bundles have their own immutable saved patches. Undo only those bytes.
+            require(bundle.get("transfer") == "applied" and not row.get("removed"), "retain previous evidence")
+            patch = checked_patch(root, folder, state, row)
+            git(tree_path(folder, row), "apply", "--reverse", "-", data=patch)
+
+    def recheck():
+        verify(root, folder, state)
+        require(not dirty(root), "integrated apply requires a clean base checkout")
+
+    if action == "apply":
+        recheck()
+    transfer(action, root, folder, state, row, save, recheck)
+
+
+# The sole accepted test selector is a module basename validated by plan_from.
+# An entire project (including imported modules) must still be trusted by the operator.
+TEST = """import importlib.util, sys, unittest
+sys.path.insert(0, '.')
+spec = importlib.util.spec_from_file_location('pstack_selected_test', 'tests/' + sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+if not suite.countTestCases():
+    sys.exit(11)
+result = unittest.TextTestRunner().run(suite)
+if result.testsRun == len(result.skipped):
+    sys.exit(11)
+sys.exit(0 if result.wasSuccessful() else 10)
+"""
+
+
+async def run_test(exe, tree, module, lock, timeout):
+    with tempfile.TemporaryDirectory(prefix="pstack-run-") as scratch:
+        home = Path(scratch).resolve()
+        (home / "codex").mkdir(mode=0o700)
+        env = dict(HOME=str(home), CODEX_HOME=str(home / "codex"), TMPDIR=str(home),
+                   PATH="/usr/bin:/bin", PSTACK_WORKER_DEPTH="1")
+        read, write = os.pipe()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable, "-I", str(Path(__file__).with_name("pstack_guard.py")), str(read), "--test",
+                exe, "sandbox", "-P", ":read-only", "--", sys.executable, "-I", "-B", "-c", TEST, module,
+                env=env, cwd=tree, pass_fds=(read, lock), start_new_session=True,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL)
+        except BaseException:
+            os.close(write)
+            raise
+        finally:
+            os.close(read)
+        try:
+            code = await asyncio.wait_for(proc.wait(), min(timeout, 120))
+        finally:
+            os.close(write)
+            try:
+                if await asyncio.wait_for(proc.wait(), 6) == 1:
+                    raise Unreaped("test process cleanup unconfirmed")
+            except asyncio.TimeoutError:
+                raise Unreaped("test exit unconfirmed") from None
+        require(code in (0, 10), "sandbox, test discovery or runner failed, check for missing/skipped tests")
+        return code

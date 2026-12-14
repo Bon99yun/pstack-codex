@@ -1,0 +1,47 @@
+{
+  "id": "pair-demo",
+  "max_parallel": 2,
+  "timeout_seconds": 180,
+  "budget": { "tokens": 80000 },
+  "integration": {
+    "test": "test_pair.py",
+    "repair": { "on": "@test", "writer": "library", "limit": 1 }
+  },
+  "tasks": [
+    {
+      "id": "design",
+      "role": "explorer",
+      "prompt": "pair.py에 두 정수의 합을 반환하는 add(a, b)를 추가할 때 필요한 경계 사례를 조사하고 decisions에 기록해 주세요."
+    },
+    {
+      "id": "library",
+      "role": "implementer",
+      "depends_on": ["design"],
+      "inputs": { "design": ["decisions"] },
+      "write_paths": ["pair.py"],
+      "prompt": "pair.py에 add(a, b)를 구현해 두 정수의 합을 반환하세요. 수정 요청 시 같은 계약을 다시 확인하세요."
+    },
+    {
+      "id": "cases",
+      "role": "writer",
+      "depends_on": ["design"],
+      "inputs": { "design": ["decisions"] },
+      "write_paths": ["tests/test_pair.py"],
+      "prompt": "from pair import add를 사용해 두 정수의 합을 확인하는 unittest 테스트를 작성하세요. 실행은 승인 후 통합 폴더에서 담당합니다."
+    },
+    {
+      "id": "review",
+      "role": "reviewer",
+      "depends_on": ["library", "cases"],
+      "inputs": { "library": ["evidence"], "cases": ["evidence"] },
+      "prompt": "합친 두 파일을 읽고 구현과 테스트의 계약이 같은지 검토해 주세요. 결함은 findings에 근거와 함께 기록하세요."
+    },
+    {
+      "id": "verify",
+      "role": "verifier",
+      "depends_on": ["review"],
+      "inputs": { "review": ["findings", "evidence"] },
+      "prompt": "통합 폴더의 구현과 테스트를 직접 읽고 음수와 0의 처리를 독립적으로 확인하세요. 명령을 실행하지 마세요."
+    }
+  ]
+}

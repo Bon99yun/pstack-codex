@@ -56,5 +56,5 @@ def capabilities():
                  and {"thread/start", "thread/loaded/list", "thread/read", "thread/unsubscribe"} <= rpc
                  and {"thread/closed", "turn/started", "turn/completed"} <= events
                  and "item/tool/call" in methods("ServerRequest"))
-    return dict(executable=exe, version=version, managed=managed, close_agent=close,
+    return dict(token_usage="thread/tokenUsage/updated" in events, executable=exe, version=version, managed=managed, close_agent=close,
                 exec_output_schema="--output-schema" in execute)

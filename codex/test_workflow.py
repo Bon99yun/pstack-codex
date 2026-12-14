@@ -107,6 +107,231 @@ class Workflow(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"surviving process {pid}")
 
+    def add_module(self, name):
+        (self.root / "tests").mkdir(exist_ok=True)
+        (self.root / "tests" / name).write_text("# trusted fixture")
+        self.git("add", "tests")
+        self.git("-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "tests")
+
+    def pipeline(self, review="review", test=None, trigger="review", limit=1, **kw):
+        config = {"repair": {"writer": "left", "on": trigger, "limit": limit}}
+        if test:
+            config["test"] = test
+            if test == "test_safe.py":
+                self.add_module(test)
+        self.define(dict(task("verify", "verify", depends_on=["review"]), role="verifier"),
+                    dict(task("review", review, depends_on=["right", "left"]), role="reviewer"),
+                    task("left", "write", "left.txt", depends_on=["design"], inputs={"design": ["decisions"]}),
+                    task("right", "write", "right.txt", depends_on=["design"]),
+                    task("design", "design"), integration=config, max_parallel=2, **kw)
+
+    def test_graph_validation(self):
+        cases = [[task("a", depends_on=["missing"])], [task("a", depends_on=["a"])],
+                 [task("a", depends_on=["b"]), task("b", depends_on=["a"])],
+                 [task("a", inputs={"b": ["evidence"]}), task("b")],
+                 [task("a", depends_on=["b"], inputs={"b": ["prompt"]}), task("b")]]
+        for tasks in cases:
+            self.define(*tasks)
+            with self.assertRaises(Refusal):
+                plan_from(self.plan)
+        for opts in [dict(trigger="design"), dict(limit=3), dict(test="../tests/test_ok.py"),
+                     dict(test="test_a.py; rm"), dict(test=["python", "file"]), dict(budget={"tokens": True})]:
+            self.pipeline(**opts)
+            with self.assertRaises(Refusal):
+                plan_from(self.plan)
+        self.assertFalse(self.events())
+
+    def test_dag_failure_and_resume(self):
+        self.define(task("third", depends_on=["next"]), task("next", depends_on=["fail"]),
+                    task("fail", "issues"), task("free"))
+        for action in ("run", "resume"):
+            result = self.execute(action=action, code=1)
+            self.assertEqual(result["tasks"]["third"]["blocked_by"], {"next": "blocked"})
+            self.assertEqual(result["tasks"]["next"]["blocked_by"], {"fail": "issues"})
+        self.assertEqual([e["task"] for e in self.events("start")], ["fail", "free"])
+
+    def test_combined_repair_apply_and_cleanup(self):
+        self.pipeline()
+        result = self.execute("--allow-write", code=1)
+        self.assertEqual(result["tasks"]["review"]["status"], "issues")
+        self.assertIn("--allow-repair", result["bundle"]["handoff"])
+        self.assertEqual([e["task"] for e in self.events("start")][0], "design")
+        self.assertEqual([e["task"] for e in self.events("start")][-1], "review")
+        self.assertNotIn("password=fixture", (self.folder / "checkpoint.json").read_text())
+        self.call("apply", "test", "left", "--confirm", code=2)
+        old = result["bundle"]
+        result = self.execute("--allow-write", "--allow-repair", action="resume")
+        self.assertEqual(len(result["history"]), 1)
+        starts = self.events("start")
+        self.assertEqual([e["task"] for e in starts[-3:]], ["left", "review", "verify"])
+        left = [e for e in starts if e["task"] == "left"]
+        expected = [{"source": "design", "attempt": 1, "role": "explorer",
+                     "records": {"decisions": ["keep public API", "[redacted]", "[redacted]"]}}]
+        self.assertEqual([e["inputs"] for e in left], [expected, expected])
+        self.assertEqual(left[-1]["feedback"]["records"]["findings"], ["fix left"])
+        self.assertFalse(any(e["inputs"] for e in starts if e["task"] != "left"))
+        self.assertEqual(result["usage"]["tokens"], 140)
+        bundle = result["bundle"]
+        self.assertNotEqual(bundle["digest"], old["digest"])
+        self.assertFalse(self.git("status", "--porcelain"))
+        self.call("apply", "test", bundle["id"], "--digest", old["digest"], "--confirm", code=2)
+        self.assertIn("corrected left", self.call("diff", "test", bundle["id"]))
+        self.call("apply", "test", bundle["id"], "--digest", bundle["digest"], "--confirm")
+        self.assertEqual((self.root / "left.txt").read_text(), "corrected left\n")
+        self.assertEqual((self.root / "right.txt").read_text(), "edited right\n")
+        for item in (old, bundle):
+            self.call("cleanup", "test", item["id"], "--digest", item["digest"], "--confirm")
+        for key in ("left", "right"):
+            self.call("cleanup", "test", key, "--confirm")
+        self.assertFalse(list((self.folder / "trees").iterdir()))
+
+    def test_repeated_issues_and_limit(self):
+        self.pipeline("issues")
+        for action in ("run", "resume"):
+            report = self.execute("--allow-write", "--allow-repair", action=action, code=1)
+            self.assertIn("limit", report["bundle"]["handoff"])
+            self.assertEqual(len(report["tasks"]["left"]["attempts"]), 2)
+            self.assertFalse(report["tasks"]["verify"]["attempts"])
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_test_gate_repair_and_reapproval(self):
+        self.pipeline("check-both", test="test_safe.py", trigger="@test")
+        first = self.execute("--allow-write", code=1)["bundle"]
+        self.assertEqual(first["status"], "awaiting_approval")
+        flags = ("--allow-write", "--allow-repair", "--trust-test")
+        self.execute(*flags, "mismatch", action="resume", code=2)
+        second = self.execute(*flags, first["digest"], action="resume", code=1)
+        self.assertEqual(second["history"][0]["test_exit"], 10)
+        self.assertEqual(second["bundle"]["status"], "awaiting_approval")
+        self.execute(*flags, first["digest"], action="resume", code=2)
+        latest = self.execute(*flags, second["bundle"]["digest"], action="resume")
+        self.assertEqual(latest["bundle"]["passed_test"], second["bundle"]["digest"])
+        (Path(latest["bundle"]["worktree"]) / "right.txt").write_text("changed")
+        self.call("apply", "test", latest["bundle"]["id"], "--confirm", "--digest",
+                  latest["bundle"]["digest"], code=2)
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_test_gate_refuses_tampering(self):
+        self.pipeline(test="test_safe.py")
+        first = self.execute("--allow-write", code=1)["bundle"]
+        (self.folder / "right.patch").write_text("tamper")
+        report = self.execute("--allow-write", "--trust-test", first["digest"], action="resume", code=1)
+        self.assertEqual(report["bundle"]["status"], "failed")
+        self.assertTrue(Path(first["worktree"]).exists())
+        self.assertNotIn("test_exit", report["bundle"])
+
+    def test_test_gate_cancellation(self):
+        self.add_module("test_wait.py")
+        self.define(task("left", "write", "left.txt"), integration={"test": "test_wait.py"})
+        first = self.execute("--allow-write", code=1)["bundle"]
+        proc = subprocess.Popen([*self.cli, "resume", str(self.plan), "--delegate", "--allow-write",
+                                 "--trust-test", first["digest"]], env=self.env, cwd=self.root,
+                                stdout=subprocess.PIPE, text=True)
+        self.addCleanup(self.stop_process, proc)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if self.call("status", "test", code=1)["bundle"]["status"] == "testing":
+                break
+        self.call("cancel", "test")
+        data = json.loads(proc.communicate(timeout=12)[0])
+        self.assertEqual(data["bundle"]["status"], "cancelled")
+        self.assertTrue(Path(first["worktree"]).exists())
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_resume_interrupted_predecessor(self):
+        self.define(task("after", depends_on=["before"]), task("before", "once-hang", retries=1, idempotent=True))
+        proc = self.background()
+        self.wait_event("child")
+        self.call("cancel", "test")
+        data = json.loads(proc.communicate(timeout=15)[0])
+        self.assertEqual(data["tasks"]["after"]["blocked_by"], {"before": "cancelled"})
+        self.execute(action="resume", code=1)
+        self.assertEqual(len(self.events("start")), 1)
+        self.execute("--retry-interrupted", action="resume")
+        self.assertEqual([e["task"] for e in self.events("start")], ["before", "before", "after"])
+
+    def test_failed_revision_is_not_replayed(self):
+        self.pipeline()
+        plan = json.loads(self.plan.read_text())
+        next(t for t in plan["tasks"] if t["id"] == "left")["prompt"] = "write-break"
+        self.plan.write_text(json.dumps(plan))
+        for action in ("run", "resume"):
+            result = self.execute("--allow-write", "--allow-repair", action=action, code=1)
+            self.assertEqual(len(result["tasks"]["left"]["attempts"]), 2)
+            self.assertEqual(result["tasks"]["left"]["status"], "failed")
+            self.assertNotIn("result", result["tasks"]["review"])
+            self.assertFalse(result["bundle"])
+        self.assertTrue((self.folder / "left.patch").is_file())
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_patch_conflict_preserves_partial_bundle(self):
+        self.pipeline()
+        wrapper = self.home / "git"
+        wrapper.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+if "apply" in sys.argv and "--check" in sys.argv and Path.cwd().name == "bundle-0":
+    if Path("left.txt").read_text().startswith("edited"):
+        Path("right.txt").write_text("concurrent edit")
+os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
+""")
+        wrapper.chmod(0o700)
+        result = self.execute("--allow-write", env=dict(self.env, REAL_GIT=shutil.which("git")), code=1)
+        wrapper.unlink()
+        self.assertEqual(result["bundle"]["status"], "failed")
+        self.assertIn("git apply", result["bundle"]["handoff"])
+        self.assertEqual((Path(result["bundle"]["worktree"]) / "right.txt").read_text(), "concurrent edit")
+        self.assertFalse(result["tasks"]["review"]["attempts"])
+        self.assertFalse(self.git("status", "--porcelain"))
+        self.call("apply", "test", "bundle-0", "--confirm", code=2)
+
+    def test_dirty_integration_destination(self):
+        self.pipeline("check-both")
+        bundle = self.execute("--allow-write")["bundle"]
+        (self.root / "other.txt").write_text("changed verifier")
+        self.assertIn("clean base", self.call("apply", "test", "bundle-0", "--digest", bundle["digest"],
+                                              "--confirm", code=2))
+        self.assertEqual((self.root / "left.txt").read_text(), "original\n")
+
+    def test_unknown_cost_route_and_parallel_budget(self):
+        self.define(task("a"), prices={"other": {"input": 1, "cached": 1, "output": 1}},
+                    budget={"usd_micros": 10})
+        self.assertIn("exact model price", self.execute(code=2))
+        self.define(task("a", "slow"), task("b", "slow"), task("c"), budget={"tokens": 20}, max_parallel=2)
+        result = self.execute(code=1)
+        self.assertFalse(result["tasks"]["c"]["attempts"])
+        self.assertGreaterEqual(result["usage"]["observed_tokens"], 20)
+        self.assertLessEqual(len(self.events("start")), 2)
+
+    def test_budget_across_retries(self):
+        prices = {"default": {"input": 2000000, "cached": 500000, "output": 3000000}}
+        self.define(task("a", "fail", retries=2, idempotent=True), task("b"),
+                    prices=prices, budget={"usd_micros": 70, "tokens": 41})
+        for action in ("run", "resume"):
+            report = self.execute(action=action, code=1)
+            self.assertEqual(report["usage"]["tokens"], 40)
+            self.assertEqual(report["usage"]["estimated_usd_micros"], 70)
+            self.assertEqual(report["usage"]["remaining"], {"tokens": 1, "usd_micros": 0})
+            self.assertEqual(len(report["tasks"]["a"]["attempts"]), 2)
+            self.assertFalse(report["tasks"]["b"]["attempts"])
+        self.assertEqual(len(self.events("start")), 2)
+
+    def test_usage_unknown_blocks_resume(self):
+        self.define(task("first", "unknown"), task("next"), budget={"tokens": 99})
+        for action in ("run", "resume"):
+            report = self.execute(action=action, code=1)
+            self.assertIsNone(report["usage"]["tokens"])
+            self.assertIsNone(report["usage"]["estimated_usd_micros"])
+            self.assertIsNone(report["usage"]["remaining"]["tokens"])
+            self.assertFalse(report["tasks"]["next"]["attempts"])
+
+    def test_repair_respects_budget(self):
+        self.pipeline(budget={"tokens": 80})
+        result = self.execute("--allow-write", "--allow-repair", code=1)
+        self.assertEqual(result["usage"]["tokens"], 80)
+        self.assertEqual(result["history"], [])
+        self.assertEqual(len(result["tasks"]["left"]["attempts"]), 1)
+
     def test_no_delegation_by_default_and_no_shell_expansion(self):
         self.define(task("one", "private $(touch bad)"))
         self.assertFalse(self.call("check", self.plan)["authorized"])

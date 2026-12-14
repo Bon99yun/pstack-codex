@@ -37,7 +37,7 @@ def running(process):
         return True
 
 
-def supervise(lifetime, command):
+def supervise(lifetime, command, test=False):
     # The parent alone owns the write end. EOF also covers an uncatchable SIGKILL.
     child = subprocess.Popen(command, start_new_session=True)
     os.close(0)
@@ -70,10 +70,13 @@ def supervise(lifetime, command):
         while time.monotonic() < end:
             child.poll()
             if not signal_group(child.pid, 0) and not any(map(running, seen)):
-                return int(uncertain)
+                if test and not uncertain and child.returncode in (0, 10, 11):
+                    return child.returncode
+                return 1 if uncertain else (12 if test else 0)
             time.sleep(0.025)
     return 1
 
 
 if __name__ == "__main__":
-    sys.exit(supervise(int(sys.argv[1]), sys.argv[2:]))
+    test = sys.argv[2] == "--test"
+    sys.exit(supervise(int(sys.argv[1]), sys.argv[3:] if test else sys.argv[2:], test))
