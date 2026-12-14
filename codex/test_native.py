@@ -8,6 +8,7 @@ import argparse
 import errno
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,17 @@ import threading
 import time
 from pathlib import Path
 
-from verify import PLUGIN, capture, check_injection, check_server, invoke, port
+from test_deslop import CHECK, PARSER
+from verify import (
+    COMMON,
+    LOCAL_LINK,
+    PLUGIN,
+    capture,
+    check_injection,
+    check_server,
+    invoke,
+    port,
+)
 
 
 def phase_summary(raw):
@@ -72,13 +83,13 @@ class Project:
         shutil.copyfile(self.cache / "scripts/locate.py", self.locator)
         assert Path(self.run(sys.executable, self.locator).strip()) == self.entry
         assert Path(self.run(sys.executable, self.locator, "--root").strip()) == self.cache
-        for skill in ("poteto-mode", "show-me-your-work", "statechart"):
+        for skill in ("poteto-mode", "show-me-your-work", "statechart", "deslop"):
             actual = self.run(sys.executable, self.locator, "--skill", skill).strip()
             assert Path(actual) == self.cache / "skills" / skill
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.7"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.10"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -89,25 +100,30 @@ class Project:
         print("installed and discovered", installed["version"], flush=True)
 
     def previous(self, folder):
-        # Only the known local .7 tree. Replace the test marketplace in place.
+        # Keep the .7 role upgrade and exercise an in-place .10 plugin update.
         source = folder / "market"
         source.mkdir()
-        archive = subprocess.check_output(
-            ["git", "archive", "75507798e71046d609abfc3b1e026edbcfbdc2ac",
-             ".agents/plugins/marketplace.json", "codex/pstack"], cwd=port.HERE.parent, env=self.env)
-        subprocess.run(["tar", "-xf", "-"], input=archive, cwd=source, env=self.env, check=True)
-        self.run("codex", "plugin", "marketplace", "add", source)
-        old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
-        old_path = Path(old["installedPath"]).resolve()
-        assert old["version"] == "0.15.51-codex.7" and old_path.is_relative_to(self.codex)
-        print("checking isolated .7 discovery before replacement", flush=True)
-        check_server(self.root, self.env, old_path)
-        self.run(sys.executable, old_path / "scripts/pstack_codex.py", "agents", "install")
-        shutil.rmtree(source / "codex/pstack")
+        for version, revision in ((7, "75507798e71046d609abfc3b1e026edbcfbdc2ac"),
+                                  (10, "1fca0a34c9d84c60d8255e54cf8e6c07bfcb34d3")):
+            archive = subprocess.check_output(
+                ["git", "archive", revision, ".agents/plugins/marketplace.json", "codex/pstack"],
+                cwd=port.HERE.parent, env=self.env)
+            subprocess.run(["tar", "-xf", "-"], input=archive, cwd=source, env=self.env, check=True)
+            if version == 7:
+                self.run("codex", "plugin", "marketplace", "add", source)
+            old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
+            old_path = Path(old["installedPath"]).resolve()
+            assert old["version"] == f"0.15.51-codex.{version}" and old_path.is_relative_to(self.codex)
+            check_server(self.root, self.env, old_path, COMMON)
+            assert "<name>pstack:deslop</name>" not in invoke(self.root, self.env, "$pstack:deslop review only")
+            self.run(sys.executable, old_path / "scripts/pstack_codex.py", "agents",
+                     "install" if version == 7 else "update")
+            if version == 7:
+                self.run("codex", "plugin", "remove", PLUGIN)
+                assert not old_path.exists()
+            shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
-        self.run("codex", "plugin", "remove", PLUGIN)
-        assert not old_path.exists()
-        print("isolated .7 installation and local marketplace refresh passed", flush=True)
+        print("isolated .7 and .10 discovery passed, refreshing the local marketplace in place", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -280,6 +296,66 @@ wire_api = "responses"
 ''' + project.trusted
 
 
+def check_deslop(project):
+    """Use scripted loopback responses to exercise installed paths and tool effects."""
+    router = project.cache / "skills/poteto-mode/SKILL.md"
+    links = {link for link in LOCAL_LINK.findall(router.read_text()) if link.endswith("deslop/SKILL.md")}
+    link, = links
+    procedure = (router.parent / link).resolve()
+    assert procedure == project.cache / "skills/deslop/SKILL.md"
+    gate = (sys.executable, "-I", "-B", procedure.parent / "scripts/candidate.py")
+    code = project.root / "parser_fixture.py"
+    head = project.run("git", "rev-parse", "HEAD")
+    cleaned = PARSER.replace("    # Return the value.\n", "")
+    patch = "*** Begin Patch\n*** Update File: parser_fixture.py\n@@\n-    # Return the value.\n     return value\n*** End Patch"
+
+    def shell(*args):
+        command = json.dumps({"cmd": shlex.join(args), "login": False})
+        return f"text(await tools.exec_command({command}))"
+
+    for entry in ("deslop", "poteto-mode"):
+        code.write_text(PARSER)
+        project.run(sys.executable, "-B", "-c", CHECK)
+        actions = []
+        if entry == "poteto-mode":
+            actions.append(shell("cat", str(procedure)))
+        actions.extend([shell("cat", code.name), f"text(await tools.apply_patch({json.dumps(patch)}))",
+                        shell(sys.executable, "-B", "-c", CHECK + '\nprint("parser verified")')])
+
+        def respond(_, actions=actions):
+            index = len(requests) - 1
+            if index >= len(actions):
+                return "fixture"
+            return {"type": "custom_tool_call", "namespace": "functions", "name": "exec",
+                    "id": f"edit{index}", "call_id": f"edit{index}", "input": actions[index]}
+
+        with capture(respond) as (requests, number):
+            project.config.write_text(provider(project, number))
+            intent = "Clean only, leave the index alone." if entry == "deslop" else "Clean and commit only this change."
+            project.run("codex", "exec", "--ephemeral", "--sandbox", "workspace-write",
+                        f"$pstack:{entry} Review parser_fixture.py. {intent}")
+            project.config.write_text(project.trusted)
+            assert len(requests) == len(actions) + 1
+            initial = json.dumps(requests[0]["input"])
+            assert f"<name>pstack:{entry}</name>" in initial
+            outputs = [json.dumps(x) for x in requests[-1]["input"] if x["type"] == "custom_tool_call_output"]
+            if entry == "poteto-mode":
+                assert "<name>pstack:deslop</name>" not in initial
+                assert "Rerun affected checks after cleanup" in outputs[0]
+            assert "# Return the value." in outputs[-3] and "parser verified" in outputs[-1]
+        assert code.read_text() == cleaned and project.run("git", "rev-parse", "HEAD") == head
+        assert not project.run("git", "diff", "--cached", "--name-only")
+
+    # The fixture owns staging and the test commit. The CLI sandbox never needs Git writes.
+    project.run("git", "add", "--", code.name)
+    candidate = project.run(*gate, "snapshot", "--", code.name).strip()
+    verified = project.run(*gate, "verify", candidate, "--", sys.executable, "-B", "-c", CHECK).strip()
+    project.run(*gate, "match", verified)
+    project.run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "parser")
+    assert project.run(*gate, "committed", verified).split()[-1] == project.run("git", "rev-parse", "HEAD").strip()
+    print("scripted direct cleanup and installed poteto-mode link, patch, retest and commit comparison passed", flush=True)
+
+
 def check_native(project):
     def denied(_):
         if len(requests) == 1:
@@ -288,14 +364,18 @@ def check_native(project):
                     "id": "denied", "call_id": "denied", "input": f"text(await tools.apply_patch({json.dumps(patch)}))"}
         return "fixture"
 
-    with capture(denied) as (requests, number):
-        project.config.write_text(provider(project, number))
-        project.run("codex", "exec", "--ephemeral", "--sandbox", "read-only", "$pstack:how test. No changes.")
-        assert len(requests) == 2 and not (project.root / "forbidden.txt").exists()
-        output, = [x for x in requests[-1]["input"] if x["type"] == "custom_tool_call_output"]
-        assert "approval request failed" in json.dumps(output)
-        project.config.write_text(project.trusted)
-        print("read-only CLI rejected the synthetic patch and preserved the checkout", flush=True)
+    head = project.run("git", "rev-parse", "HEAD")
+    for prompt in ("$pstack:how test. No changes.", "$pstack:deslop review only.",
+                   "$pstack:poteto-mode push only the existing HEAD. No new commit."):
+        with capture(denied) as (requests, number):
+            project.config.write_text(provider(project, number))
+            project.run("codex", "exec", "--ephemeral", "--sandbox", "read-only", prompt)
+            assert len(requests) == 2 and not (project.root / "forbidden.txt").exists()
+            output, = [x for x in requests[-1]["input"] if x["type"] == "custom_tool_call_output"]
+            assert "approval request failed" in json.dumps(output)
+            assert project.run("git", "rev-parse", "HEAD") == head
+            project.config.write_text(project.trusted)
+    print("read-only CLI rejected synthetic patches for trace, review and push-only prompts", flush=True)
 
     for example in ("inspect", "edit"):
         result = project.cli("check", project.cache / "examples" / f"{example}.json")
@@ -634,7 +714,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="start from the local .7 release")
+    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7 and .10 releases")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)
@@ -642,6 +722,7 @@ if __name__ == "__main__":
             if options.upgrade:
                 check_server(project.root, project.env, project.cache)
                 check_injection(project.root, project.env, project.cache)
+            check_deslop(project)
             check_native(project)
             check_pipeline(project)
             check_paths(project)

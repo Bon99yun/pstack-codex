@@ -13,10 +13,12 @@ SOURCE = HERE.parent / "pstack"
 DEST = HERE / "pstack"
 POLICY = "policy:\n  allow_implicit_invocation: false\n"
 RULE = guidance.RULE
+EXTRA_SKILLS = {"deslop": "deslop.md"}
 
 # These host-specific workflows are maintained in the plugin itself.
 NATIVE = {
     "CODEX.md", ".codex-plugin/plugin.json", "scripts/pstack_codex.py",
+    "skills/deslop/LICENSE", "skills/deslop/scripts/candidate.py",
     "skills/poteto-mode/worker.md", "skills/poteto-mode/scripts/worktree-audit.sh",
     "skills/poteto-mode/scripts/watch-pr/watch-pr", "skills/poteto-mode/scripts/watch-pr/start.ts",
     "skills/no-comments/references/comment-sicko.md", "skills/show-me-your-work/scripts/log.sh",
@@ -31,6 +33,7 @@ NATIVE.update(f"scripts/pstack_{module}.py" for module in
 NATIVE.update({"RUNS.md", "examples/inspect.json", "examples/edit.json", "examples/pipeline.json", "schemas/result.json", "scripts/locate.py"})
 
 DESCRIPTIONS = {
+    "deslop": "Review a scoped code diff, remove only proven noise and verify the result before an authorized commit.",
     "setup-pstack": "Review Codex model, effort, workflow and verification preferences for this task.",
     "poteto-mode": "Route a task to the relevant pstack principles and playbook for design, implementation, testing or review.",
     "poteto-help": "Explain pstack for Codex, locate installed tools, choose a workflow and suggest an example prompt.",
@@ -70,7 +73,8 @@ Answer without starting the workflow. Show a literal `$pstack:how trace the logi
 - Setup and routing → `$pstack:setup-pstack`, `$pstack:poteto-mode` and its playbooks.
 - Understand → how, why, teach, recall, ketchup. Refine a request with sharpen or reframe.
 - Design and implement → architect, arena, figure-it-out, tdd and the matching principle.
-- Review → blast-radius, interrogate, no-comments, no-prose, unslop.
+- Review → blast-radius, interrogate or no-prose. Use `$pstack:unslop` for prose and `$pstack:no-comments` for a comment audit.
+- Clean changed code → `$pstack:deslop review the staged diff without edits`. A pstack request to make a commit already includes this review and final checks. No Git hook or separate installation.
 - Verify → create-verification-skill, maintain-verification-skill, their formal variants and statechart.
 - Compare or partition → arena or swarm. Invoking either alone runs the passes sequentially. See [Codex limits](../../CODEX.md).
 - Optional native roles, bounded CLI execution and recovery → [RUNS.md](../../RUNS.md). Explain the opt-in gates without starting a run.
@@ -105,7 +109,8 @@ State the goal and smallest useful check. Read [CODEX.md](../../CODEX.md) before
 
 - Code crossing a boundary → architect. Compare designs → arena. Review a contested design → interrogate. Partition coverage → swarm.
 - Explicit managed execution or recovery → follow [RUNS.md](../../RUNS.md), check the approved plan and inspect status before any resume. Never duplicate a running or completed slice. Bind integrated reviews, trusted tests and repairs to the approved plan in [RUNS.md](../../RUNS.md).
-- Prose → unslop. Documents and commit messages → technical-writing. Review the scoped diff for unnecessary complexity and comments with no-comments, respecting read-only requests.
+- Prose → unslop. Documents and commit messages → technical-writing. Comment audits → no-comments.
+- Changed code → [deslop](../deslop/SKILL.md). For each requested commit, follow its review, cleanup and verification steps before committing, even on autonomous runs. A request to push an existing commit leaves the code and history alone.
 - UI and CLI changes → exercise the actual surface with available, authorized tools. Measurements → benchmark-checklist. Long runs → show-me-your-work.
 - PR checks → Babysit. Landing verified changes → Shipping, only when explicitly requested.""")
         body = between(body, "## Autonomy", "## Writing the reply", """## Autonomy
@@ -175,7 +180,7 @@ EDITS = {
         ("3. Open the decision log", "3. Follow **show-me-your-work** for the six-column decision log. Include the hypothesis, baseline, result, uncertainty, regression checks and verdict in each row. Keep it in chat for read-only runs."),
         ("   - Accept only", "   - Keep a change only if the metric moves beyond noise and the regression checks pass. Undo only your isolated attempt and preserve concurrent edits."),
         ("   - Hand the change", "   - Test one scoped change in isolation. Inspect the diff before measuring."),
-        ("   - One commit per", "   - Log each attempt and verdict. Commit only on request, staging only the accepted files."),
+        ("   - One commit per", "   - Log each attempt and verdict. For a requested commit follow [deslop](../../deslop/SKILL.md) on the accepted change and repeat the measurement after cleanup."),
         ("   Each iteration ends", "   Verify every iteration. Respect the agreed budget and stopping condition."),
     ],
     "authoring-a-skill": [
@@ -329,6 +334,11 @@ def normalize(key, text, names):
     return text.strip() + "\n"
 
 
+def skill(name, description, body):
+    scope = RULE if name == "deslop" else RULE + "\n\n" + guidance.COMMIT
+    return f"---\nname: {name}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n\nInvoke explicitly with `$pstack:{name}`.\n\n{scope}\n\n{body}"
+
+
 def convert(path, text, names):
     name = path.parts[1]
     if path.name == "SKILL.md":
@@ -338,7 +348,7 @@ def convert(path, text, names):
             description = json.loads(description)
         description = normalize("", description, names).strip()
         body = guidance.adapt(path, normalize(name, workflow(name, body), names), names)
-        return f"---\nname: {name}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n\nInvoke explicitly with `$pstack:{name}`.\n\n{RULE}\n\n{body}"
+        return skill(name, description, body)
     if path.suffix == ".md":
         return guidance.adapt(path, normalize(path.stem, text, names), names)
     if path.name == "run.ts" and name == "statechart":
@@ -359,9 +369,12 @@ def build(output, check=False, records=None):
     records = sources.inputs() if records is None else records
     files = sorted(Path(p) for p in records if p == "LICENSE" or p.startswith("skills/"))
     names = sorted(p.parent.name for p in files if p.name == "SKILL.md")
+    if any(len(p.parts) >= 2 and p.parts[1].lower() in EXTRA_SKILLS for p in files):
+        raise ValueError("source overlaps a Codex-only skill")
     expected = set()
     projected = {str(p) for p in files} | {p for p in NATIVE if p.startswith("skills/")}
-    sources.validate(projected | {f"skills/{name}/agents/openai.yaml" for name in names})
+    projected.update(f"skills/{name}/SKILL.md" for name in EXTRA_SKILLS)
+    sources.validate(projected | {f"skills/{name}/agents/openai.yaml" for name in [*names, *EXTRA_SKILLS]})
 
     def emit(path, data, executable=False):
         target = output / path
@@ -375,10 +388,15 @@ def build(output, check=False, records=None):
             target.write_bytes(data)
             target.chmod(0o755 if executable else 0o644)
 
-    tools = ("sync.py", "sources.py", "sources.json", "verify.py", "port.py", "guidance.py", "fixtures/skills.tsv")
+    tools = ("sync.py", "sources.py", "sources.json", "verify.py", "port.py", "guidance.py", "fixtures/skills.tsv",
+             *EXTRA_SKILLS.values())
     checks = {name: hashlib.sha256((HERE / name).read_bytes()).hexdigest() for name in tools}
     manifest = {"tools": checks, "vendor": sorted(sources.vendor())}
     emit(Path("scripts/update-inputs.json"), (json.dumps(manifest, indent=2) + "\n").encode())
+    for name, source in EXTRA_SKILLS.items():
+        folder = Path("skills") / name
+        emit(folder / "SKILL.md", skill(name, DESCRIPTIONS[name], (HERE / source).read_text()).encode())
+        emit(folder / "agents/openai.yaml", POLICY.encode())
     for native in sorted(NATIVE):
         source = DEST / native
         if not source.is_file():
@@ -404,7 +422,7 @@ def build(output, check=False, records=None):
     extras = {p.relative_to(output) for p in output.rglob("*") if p.is_file()} - expected
     if extras:
         raise ValueError(f"Review unexpected plugin files: {sorted(extras)[:5]}")
-    print(f"{len(names)} skills, {len(expected)} files")
+    print(f"{len(names)} common + {len(EXTRA_SKILLS)} Codex-only skills, {len(expected)} files")
 
 
 if __name__ == "__main__":

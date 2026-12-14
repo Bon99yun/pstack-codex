@@ -9,6 +9,8 @@ Work directly and sequentially by default. Never delegate unless the user explic
 
 Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
 
+Before each authorized new commit, including commit-and-push, read and follow [deslop](../deslop/SKILL.md) here. Review the exact patch, clean only safe in-scope code and verify the final candidate. Stop on failure or drift. Never edit or create a commit for review-only or push-only requests.
+
 # Poteto mode
 
 ## Route the task
@@ -17,7 +19,8 @@ State the goal and smallest useful check. Read [CODEX.md](../../CODEX.md) before
 
 - Code crossing a boundary → architect. Compare designs → arena. Review a contested design → interrogate. Partition coverage → swarm.
 - Explicit managed execution or recovery → follow [RUNS.md](../../RUNS.md), check the approved plan and inspect status before any resume. Never duplicate a running or completed slice. Bind integrated reviews, trusted tests and repairs to the approved plan in [RUNS.md](../../RUNS.md).
-- Prose → unslop. Documents and commit messages → technical-writing. Review the scoped diff for unnecessary complexity and comments with no-comments, respecting read-only requests.
+- Prose → unslop. Documents and commit messages → technical-writing. Comment audits → no-comments.
+- Changed code → [deslop](../deslop/SKILL.md). For each requested commit, follow its review, cleanup and verification steps before committing, even on autonomous runs. A request to push an existing commit leaves the code and history alone.
 - UI and CLI changes → exercise the actual surface with available, authorized tools. Measurements → benchmark-checklist. Long runs → show-me-your-work.
 - PR checks → Babysit. Landing verified changes → Shipping, only when explicitly requested.
 

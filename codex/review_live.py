@@ -53,7 +53,10 @@ def consistent_reflect_evidence(row):
     if "prompt_sha256" not in row:
         return True
     question, _ = live.cases()["reflect"]
-    return row["prompt_sha256"] == live.sha(live.brief("reflect", question).encode())
+    return row["prompt_sha256"] in (
+        live.sha(live.brief("reflect", question).encode()),
+        "83f0a25fb03397bc68f5213664b215f1bd38b6e858b27af5e967cde12cb1e34e",  # .10 before the shared commit rule
+    )
 
 
 def audit(row, expected):

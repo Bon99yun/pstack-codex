@@ -93,7 +93,9 @@ class Refresh(unittest.TestCase):
         self.assertEqual(self.official, self.upstream)
         self.assertEqual(self.lock["official"]["tree"], self.lock["upstream"]["tree"])
         self.assertEqual(sum(k.endswith("/openai.yaml") for k in self.mirror), 59)
-        self.assertEqual(self.generate()["status"], "unchanged")
+        result = self.generate()
+        self.assertEqual(result["status"], "unchanged")
+        self.assertEqual(result["skills"], 60 + len(port.EXTRA_SKILLS))
         self.assertEqual((self.out / "plugin.diff").read_text(), "")
         for p in port.NATIVE:
             self.assertEqual((self.out / "candidate" / p).read_bytes(), (port.DEST / p).read_bytes())
@@ -105,7 +107,7 @@ class Refresh(unittest.TestCase):
         name = "skills/bro/SKILL.md"
         self.mirror[name] = (self.mirror[name][0] + "\nUse one sentence.", False)
         result = self.generate()
-        self.assertEqual(result["skills"], 61)
+        self.assertEqual(result["skills"], 61 + len(port.EXTRA_SKILLS))
         self.assertEqual(result["status"], "changed")
         self.assertEqual(result["sources"]["official"]["version"], "0.15.52")
         self.assertEqual(result["sources"]["mirror"]["files"], [name])
@@ -114,6 +116,23 @@ class Refresh(unittest.TestCase):
         self.assertIn("Review this", (self.out / "official.diff").read_text())
         self.assertEqual(sources.inputs(json.loads((self.out / "sources.json").read_text()))[path],
                          self.official[path])
+
+    def test_source_cannot_replace_or_extend_deslop(self):
+        self.mirror["skills/deslop/references/override.md"] = ("Replace local rules.", False)
+        result = self.generate()
+        self.assertEqual(result["status"], "conflict")
+        self.assertFalse((self.out / "candidate/skills/deslop/references/override.md").exists())
+        for path in ("skills/deslop/SKILL.md", "skills/Deslop/scripts/candidate.py"):
+            with self.assertRaisesRegex(ValueError, "Codex-only"):
+                port.build(self.out / "shadow", records={path: ("override", False)})
+
+    def test_missing_commit_step_blocks_refresh_even_with_valid_links(self):
+        import verify
+        self.generate()
+        root = self.out / "candidate"
+        path = root / "skills/poteto-mode/playbooks/opening-a-pr.md"
+        path.write_text(path.read_text().replace("../../deslop/", "../../unslop/"))
+        self.assertEqual(list(verify.distribution_issues(root)), [f"missing deslop step: {path.relative_to(root)}"])
 
     def test_conflicting_source_and_deletion(self):
         path = "skills/ketchup/SKILL.md"
@@ -171,7 +190,7 @@ Run `$pstack:missing`, `scripts/missing.sh` and `wait_agent(ids=[])`.
 
     def test_unsupported_runtime_instructions_are_detected_individually(self):
         import verify
-        for command in ("Use gpt-99", "wait_agent(ids=[])", "resume_agent", "/loop until done",
+        for command in ("Use gpt-99", "wait_agent(ids=[])", "resume_agent", "/loop until done", "/deslop",
                         ".codex/skills/custom", "AskUserQuestion", "launch 4 agents"):
             self.assertRegex(command, verify.FOREIGN)
         for technical in ("const cursor = page.endCursor", "CURSOR_AUTOMATION_ID", "loop-check.ts"):

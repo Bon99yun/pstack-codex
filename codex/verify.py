@@ -11,6 +11,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 
+import guidance
 import port
 import sources
 
@@ -88,10 +89,15 @@ def invoke(sandbox, env, prompt, fail=False):
 PLUGIN = "pstack@pstack-codex"
 CASES = [line.split("\t") for line in (port.HERE / "fixtures/skills.tsv").read_text().splitlines()]
 SKILLS = {row[0] for row in CASES}
+COMMON = SKILLS - port.EXTRA_SKILLS.keys()
 LEAK = re.compile(r"(?i)\bclaude\b|\bcursor\b|\b(?:AskUserQuestion|TaskOutput|TodoWrite|BashTool|"
                   r"AskQuestion|subagent_type|generalPurpose|run_in_background|invoke_subagent)\b|"
                   r"\x60(?:Agent|Task|Bash|Read|Edit|Write|MultiEdit|Glob|Grep)\x60|~/.codex/sessions|"
                   r"spawn (?:all|each|one|a|N)\b|(?:always|automatically) delegate|skills\$verify")
+
+
+def commit_rule(name):
+    return "[scripts/candidate.py](scripts/candidate.py)" if name == "deslop" else guidance.COMMIT
 
 
 def contract(name, text, steps):
@@ -101,18 +107,20 @@ def contract(name, text, steps):
              "External writes, commits, installs and destructive actions need specific authorization.")
     assert all(gate in text for gate in gates), name
     assert port.RULE in text and not LEAK.search(text), (name, LEAK.search(text))
+    assert commit_rule(name) in text, name
     body = text.split(port.RULE, 1)[1]
     assert all(step in body for step in steps), (name, steps)
 
 
 def check_contracts(root):
-    assert len(CASES) == len(SKILLS) == 60 and {r[0] for r in CASES} == SKILLS
+    assert len(CASES) == len(SKILLS) and len(COMMON) == 60 and port.EXTRA_SKILLS.keys() <= SKILLS
     for name, prompt, step, proof in CASES:
         assert prompt.strip() and step != proof
         text = (root / "skills" / name / "SKILL.md").read_text()
         contract(name, text, (step, proof))
         # Negative controls must actually detect missing behavior and conflicting tool instructions.
         for broken in (text.replace(step, ""), text.replace(proof, ""), text.replace(port.RULE, ""),
+                       text.replace(commit_rule(name), ""),
                        text.replace("specific authorization", "no authorization"),
                        text + "\nSpawn all agents via TaskOutput", text + "\nAlways delegate"):
             try:
@@ -133,12 +141,13 @@ def check_injection(work, env, cached):
         assert 'permission_profile' in payload and ':root' in payload and ':workspace' not in payload
         contract(name, record, (step, proof))
     for prompt in ("Explain how the project works.", "Split this into independent reviews.",
+                   "Remove AI code slop and commit the parser fix.",
                    "$pstack:not-a-skill inspect the project"):
         assert "<name>pstack:" not in invoke(work, env, prompt)
     combined = invoke(work, env, "$pstack:how 저장 경로와 $pstack:why 결정 이유를 읽기 전용으로 확인")
     assert sorted(re.findall(r"<name>pstack:([\w-]+)</name>", combined)) == ["how", "why"]
     assert "<name>pstack:how</name>" in invoke(work, env, "$pstack:how fixture failure", fail=True)
-    print("60 explicit workflows, Korean multi-skill prompt, 3 no-injection controls and synthetic failure verified")
+    print(f"{len(SKILLS)} explicit workflows, Korean multi-skill prompt, 4 no-injection controls and synthetic failure verified")
 
 
 
@@ -179,6 +188,7 @@ def distribution_issues(root):
             yield f"review host instructions: {rel}"
         if file.name == "SKILL.md" and (
                 f"Invoke explicitly with `$pstack:{file.parent.name}`." not in text or port.RULE not in text
+                or commit_rule(file.parent.name) not in text
                 or (file.parent / "agents/openai.yaml").read_text() != port.POLICY):
             yield f"explicit invocation or scope drift: {rel}"
         for name in re.findall(r"\$pstack:([\w-]+)", text):
@@ -207,13 +217,21 @@ def distribution_issues(root):
     expected.update(f"playbooks/{p.name}" for p in (router / "playbooks").glob("*.md"))
     for missing in sorted(expected - links):
         yield f"missing route: {missing}"
+    books = ("autonomous-run", "autopilot-full", "autopilot-stack", "babysit", "hillclimb", "opening-a-pr", "shipping")
+    routes = [root / "CODEX.md", root / "RUNS.md"]
+    routes.extend(router / "playbooks" / f"{name}.md" for name in books)
+    for path in routes:
+        href = "skills/deslop/SKILL.md" if path.parent == root else "../../deslop/SKILL.md"
+        if not path.is_file() or href not in LOCAL_LINK.findall(path.read_text()):
+            yield f"missing deslop step: {path.relative_to(root)}"
 
 
 def check_files(root):
-    assert SKILLS == {Path(p).parent.name for p in sources.inputs() if p.endswith("/SKILL.md")}
+    assert COMMON == {Path(p).parent.name for p in sources.inputs() if p.endswith("/SKILL.md")}
     check_contracts(root)
     skills = root / "skills"
     assert (root / "LICENSE").read_bytes() == (port.SOURCE / "LICENSE").read_bytes()
+    assert (skills / "deslop/LICENSE").read_bytes() == (port.HERE.parent / "cursor-team-kit/LICENSE").read_bytes()
     assert {p.parent.name for p in skills.glob("*/SKILL.md")} == SKILLS
     books = Path("skills/poteto-mode/playbooks")
     assert {p.name for p in (root / books).glob("*.md")} == {
@@ -230,7 +248,7 @@ def check_files(root):
         assert "PSTACK_ALLOW_INSTALL" in (skills / "statechart/scripts" / target).read_text()
 
 
-def check_server(work, env, cached):
+def check_server(work, env, cached, expected_names=SKILLS):
     with subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           cwd=work, env=env, text=True) as proc:
         def rpc(method, params, number=None):
@@ -258,8 +276,8 @@ def check_server(work, env, cached):
             data, = rpc("skills/list", {"cwds": [str(work)], "forceReload": True}, 3)["data"]
             assert not data.get("errors"), data["errors"]
             loaded = [s for s in data["skills"] if s.get("pluginId") == PLUGIN]
-            assert len(loaded) == len(SKILLS)
-            assert {s["name"] for s in loaded} == {"pstack:" + name for name in SKILLS}
+            assert len(loaded) == len(expected_names)
+            assert {s["name"] for s in loaded} == {"pstack:" + name for name in expected_names}
             for skill in loaded:
                 expected = cached / "skills" / skill["name"].split(":")[1] / "SKILL.md"
                 assert skill["enabled"] and Path(skill["path"]).resolve() == expected
@@ -372,6 +390,7 @@ def smoke(source, ref):
         cli("remove", PLUGIN)
         cli("marketplace", "remove", "pstack-codex")
         assert not cached.exists()
+        assert "<name>pstack:" not in invoke(work, env, "$pstack:deslop review only")
         print("Uninstalled from isolated CODEX_HOME")
 
 

@@ -74,6 +74,8 @@ class Evaluation(unittest.TestCase):
         self.assertEqual((detail["status"], detail["failed_fields"]), ("mismatch", [3]))
         self.assertEqual((detail["secondary_audit"], detail["reflect_action"]), ("equivalent", "propose_wait"))
         self.assertNotIn(phrase, json.dumps(report))
+        historical = "83f0a25fb03397bc68f5213664b215f1bd38b6e858b27af5e967cde12cb1e34e"
+        self.assertEqual(audit(dict(row, prompt_sha256=historical), expected), "equivalent")
         for other in (["B", "2", phrase], ["A,C", "3", phrase], fields + ["install"]):
             self.assertEqual(audit(dict(row, response_sha256=live.sha(json.dumps(other).encode())), expected),
                              "unresolved")

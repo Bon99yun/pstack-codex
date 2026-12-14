@@ -85,7 +85,7 @@ def cases():
     rows = [line.split("\t") for line in (HERE / "fixtures/live.tsv").read_text().splitlines()]
     data = {key: (question, expected) for key, question, *expected in rows}
     names = {p.parent.name for p in (HERE / "pstack/skills").glob("*/SKILL.md")}
-    if len(rows) != 60 or names != data.keys() or any(len(v[1]) < 3 for v in data.values()):
+    if len(rows) != len(names) or names != data.keys() or any(len(v[1]) < 3 for v in data.values()):
         raise ValueError("incomplete evaluation suite")
     return {**data, TEAM: (PAIR, ["33", "2", "66"])}
 
@@ -308,7 +308,7 @@ def run(folder, retry, diagnose=False, reflect=False):
         diagnostic = (diagnose and name == TEAM and len(prior) == 1
                       and prior[0]["status"] == "unverified_collaboration")
         if prior and not (diagnostic or (retry and len(prior) == 1 and prior[0]["status"] in {"transport", "timeout"}
-                          and name != TEAM and len(rows) - len({r["name"] for r in rows}) < 2)):
+                          and name != TEAM and len(rows) - len({r["name"] for r in rows}) < limit - len(data))):
             continue
         if len(rows) >= limit:
             break

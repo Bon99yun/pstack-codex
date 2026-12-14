@@ -2,11 +2,12 @@
 
 [Lauren Tan의 pstack 0.15.51](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)을 Codex CLI용으로 이식한 비공식 포크입니다. 원본 [MIT 라이선스](pstack/LICENSE)를 유지합니다. 상위 저장소의 `pstack/`은 원본이고, 이 브랜치의 [codex/pstack](pstack/)이 설치되는 플러그인입니다. [마켓플레이스](../.agents/plugins/marketplace.json)에는 이 플러그인만 등록했습니다.
 
-**0.15.51-codex.10**은 Codex CLI에서 `$pstack:스킬이름`으로 호출합니다. [backnotprop 미러](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)는 갱신 때 공통 스킬을 가져오는 입력입니다. 설치할 플러그인은 하나입니다.
+**0.15.51-codex.11**은 Codex CLI에서 `$pstack:스킬이름`으로 호출합니다. [backnotprop 미러](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)는 갱신 때 공통 스킬을 가져오는 입력입니다. 설치할 플러그인은 하나입니다.
 
 | 하고 싶은 일 | 시작 방법 |
 |---|---|
 | 현재 대화에서 조사·설계·검증 | 설치 후 새 세션에서 `$pstack:poteto-help` |
+| 코드 변경분 검토·정리 | `$pstack:deslop` 또는 커밋을 요청한 pstack 작업 |
 | 신뢰한 프로젝트에서 지정 역할로 위임 | `agents install` 후 새 세션에서 역할 노출 확인 |
 | 별도 실행에서 순서·예산 관리와 패치 통합·재개 | `doctor`와 `check`로 점검하고 승인한 계획만 `run` |
 | 자식 런타임 해제까지 확인 | 종료 도구를 추가하는 별도 세션을 명시적으로 시작 |
@@ -47,9 +48,25 @@ $pstack:swarm 하위 에이전트 2개로 프론트와 백엔드를 각각 읽�
 codex exec --sandbox read-only '$pstack:how 로그인 경로를 추적하고 변경 없이 근거를 알려 줘.'
 ```
 
+## 커밋 전 코드 정리
+
+```text
+$pstack:deslop 스테이징한 변경에서 정리할 부분만 알려 줘. 편집은 하지 마.
+$pstack:deslop src/parser.py에서 이번에 추가한 중복 설명만 정리하고 테스트해 줘. 커밋은 하지 마.
+$pstack:poteto-mode src/parser.py의 입력 오류를 고쳐 테스트하고 그 변경만 커밋해 줘. 푸시는 하지 마.
+```
+
+마지막 요청처럼 pstack 작업에서 새 커밋을 승인하면 현재 세션이 설치된 [deslop 절차](pstack/skills/deslop/SKILL.md)를 읽고 커밋마다 적용합니다. 커밋과 푸시를 함께 요청해도 같습니다. 별도 호출이나 Cursor Team Kit 설치는 필요 없습니다. PR·배포·자율 실행 자체는 커밋 권한을 주지 않습니다. 기존 커밋의 푸시만 요청하면 코드 정리, 추가 커밋, 이력 변경을 하지 않습니다.
+
+1. 승인한 경로와 변경 구간만 확인합니다. 편집이 허용된 범위에서 코드와 같은 말을 반복하는 주석, 동등성이 입증된 중복 검사, 타입으로 대체 가능한 `any` 등을 한 번만 정리합니다. 입력·보안 경계, 오류 처리, 라이선스, 이유가 있는 주석은 유지합니다. 생성 파일이나 바이너리는 손으로 수정하지 않습니다. 글 편집은 `$pstack:unslop`, 주석 검토는 `$pstack:no-comments`를 사용합니다.
+2. 부분 스테이징, 다른 사람의 변경과 섞인 구간, 승인 밖의 스테이징, 불명확한 범위에서는 중단합니다. [검증 도구](pstack/skills/deslop/scripts/candidate.py)는 Git과 Python 3.9 이상 표준 라이브러리로 작동합니다. 일반 브랜치의 기존 HEAD가 필요합니다. 스테이징하지 않은 변경이나 Git이 무시하지 않는 미추적 파일이 남아 있으면 검증 대상이 달라질 수 있어 중단합니다. 이를 해결하려고 다른 변경을 치우거나 일괄 스테이징하지 않습니다.
+3. `snapshot`은 지정한 파일 목록을 인덱스와 대조하고 저장소·브랜치·기준 커밋·경로·파일 모드·Git 객체 ID를 해시합니다. `verify`는 명시한 검사 명령 전후에 같은 대상인지 확인합니다. 정리 후 관련 검사를 새로 실행해야 합니다. 실패, 미실행, 대상 변경 시 커밋·푸시를 멈춥니다. 커밋 직전 `match`와 직후 `committed`로 결과를 대조합니다.
+
+이 절차는 현재 세션의 작업 지침입니다. 검사 결과를 해석하고 커밋하는 주체도 현재 세션입니다. 도구는 검사 명령을 샌드박스에 격리하지 않으므로 신뢰하고 승인한 명령만 기존 권한 안에서 실행합니다. Git 훅이나 백그라운드 모델을 등록하지 않으며 별도 셸의 `git commit`에는 적용되지 않습니다.
+
 ## 동작과 한계
 
-- [스킬 60개](pstack/skills/)와 [플레이북 22개](pstack/skills/poteto-mode/playbooks/)를 제공합니다. 모든 스킬은 명시 호출 전용입니다. 원본의 모델 지정 및 자동 실행 설정은 가져오지 않습니다. `setup-pstack`은 현재 세션의 선호 설정을 점검합니다. 사용자 요청과 승인 없이 설정 파일을 쓰지 않습니다.
+- [스킬](pstack/skills/)에는 원본·미러의 공통 60개와 Codex 전용 `deslop`이 있습니다. [플레이북](pstack/skills/poteto-mode/playbooks/)은 22개입니다. 모든 스킬은 명시 호출 전용입니다. 원본의 모델 지정 및 자동 실행 설정은 가져오지 않습니다. `setup-pstack`은 현재 세션의 선호 설정을 점검합니다. 사용자 요청과 승인 없이 설정 파일을 쓰지 않습니다.
 - [실행 규칙](pstack/CODEX.md)에 따라 위임은 이번 작업에 대해 사용자가 직접 요청하고 세션 정책과 도구가 허용할 때만 가능합니다. 스킬 호출만으로는 위임하지 않습니다. 독립 조사와 쓰기 범위를 나누고 결과와 변경을 회수한 뒤 검토하고 실제 종료 상태를 구분합니다. 불가하면 직접 순차 수행하고 독립 검증을 생략한 사실을 밝힙니다. 이미 시작한 쓰기는 먼저 중단과 잔여 변경을 확인합니다.
 - 작업 경로는 로드된 `SKILL.md` 기준입니다. 프로젝트 스킬은 `.agents/skills/`, 사용자가 지정한 개인 스킬은 `~/.agents/skills/`에 둡니다. 적용되는 AGENTS.md와 하위 폴더의 AGENTS.override.md를 확인합니다. Codex 설정의 프로젝트 경계와 Git 루트가 다를 수 있습니다. 기록은 현재 대화, 사용자가 지정한 자료와 허용된 프로젝트 기록으로 한정합니다. 전역 대화 저장소를 훑지 않습니다.
 - 설치나 호출로 감시 작업, 외부 전송, 커밋, PR, 병합, 배포를 시작하지 않습니다. 쓰기와 외부 작업은 요청과 현행 권한 안에서만 진행합니다. 이 규칙은 모델 지시입니다. 권한을 강제하는 경계는 호스트의 승인과 샌드박스입니다.
@@ -257,7 +274,7 @@ macOS용 공식 Node 배포본은 npm을 실행하기 전에 `/System/Library/Op
 
 ### 체크포인트 복구
 
-`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`과 `.9`의 형식 2는 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
+`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`부터 `.10`까지의 형식 2는 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
 
 ```sh
 pstack_codex migrate "$plan"
@@ -342,17 +359,19 @@ review=$(mktemp -d)
 pstack_codex update --checkout "$fork" --output "$review/source" --refresh-marketplace
 ```
 
-이 명령은 아래 첫 줄을 대체합니다. 설치본에 기록한 해시와 일치하는 변환기만 임시 폴더에 복사해 사용합니다. `--refresh-marketplace`를 생략하면 원본 조회와 후보 생성까지만 합니다. `--offline`은 네트워크 없이 고정본을 재현하며 마켓 갱신과 동시에 쓸 수 없습니다. 충돌이나 조회 실패 시 갱신을 중단합니다. 후보는 마켓에 등록하거나 설치하지 않습니다. 마켓 갱신 뒤에는 아래 제거·재설치 절차를 이어가세요.
+이 명령은 아래 첫 줄을 대체합니다. 설치본에 기록한 해시와 일치하는 변환기만 임시 폴더에 복사해 사용합니다. `--refresh-marketplace`를 생략하면 원본 조회와 후보 생성까지만 합니다. `--offline`은 네트워크 없이 고정본을 재현하며 마켓 갱신과 동시에 쓸 수 없습니다. 충돌이나 조회 실패 시 갱신을 중단합니다. 후보는 마켓에 등록하거나 설치하지 않습니다. 마켓 갱신 뒤에는 아래 `plugin add`부터 이어가세요.
 
 원본 확인 기능을 설치하기 전이라면 Git 마켓플레이스를 다음과 같이 갱신합니다. 로컬 복제본이라면 첫 줄 대신 복제본에서 `git pull --ff-only origin pstack-codex`를 실행하세요.
 
 ```sh
 codex plugin marketplace upgrade pstack-codex
-codex plugin remove pstack@pstack-codex
 plugin_root=$(codex plugin add pstack@pstack-codex --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["installedPath"])')
+codex plugin list --marketplace pstack-codex
 PSTACK_LOCATOR="$plugin_root/scripts/locate.py"
-pstack_codex doctor
+python3 "$PSTACK_LOCATOR" --skill deslop
 ```
+
+설치 버전과 활성 상태를 확인하고 새 세션을 엽니다. 관리 실행기는 필요할 때만 `pstack_codex doctor`로 점검하세요.
 
 프로젝트 역할도 갱신하려면 해당 Git 루트에서 `pstack_codex agents update`를 실행하고 새 세션을 엽니다. 제거 시에는 역할을 설치한 프로젝트에서 먼저 `pstack_codex agents remove`를 실행합니다. 수정된 파일이 있으면 덮어쓰거나 삭제하지 않고 중단합니다. 플러그인은 다음 명령으로 제거합니다. 별도 프로젝트 스킬, 체크포인트, 패치, 남긴 worktree와 로그는 보존됩니다.
 
@@ -366,6 +385,8 @@ codex plugin marketplace remove pstack-codex
 [공식 pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)과 [미러의 upstream](https://github.com/backnotprop/pstack/tree/68ba1e138bb080c90dfc3b6dd2805e80ea559bdf)은 같은 Git 트리입니다. [미러 main](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)의 [분리 방식](https://github.com/backnotprop/pstack/blob/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37/MIRROR.md)을 따라 세 리비전, 트리, 버전, 내용 해시와 파일 차이를 [sources.json](sources.json)에 고정했습니다. 양쪽의 MIT 저작권 고지는 [LICENSE](pstack/LICENSE)에 유지합니다.
 
 [sources.py](sources.py)는 저장소에 있는 원본에 미러 전용 변경을 재구성합니다. 60개 공통 스킬과 리소스가 이 경로를 거칩니다. 검토 결과의 `REVIEW` 항목, 범용 스킬 경로와 차트 안내, 다른 포크 PR 분리, 터미널 제어문자 제거 등을 사용합니다. [port.py](port.py)가 도구·경로·모델 지시를 Codex에 맞게 변환하고, 미러에 59개 있던 명시 호출 정책은 전체 60개에 적용합니다. 역할, 실행기, 로컬 전용 worktree 점검 등은 별도 유지합니다. 실행기와 일반 재생성에는 외부 원본 접속이 필요하지 않습니다.
+
+Codex 전용 [deslop 원고](deslop.md)는 [Cursor Team Kit 원본](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md)을 이식했습니다. 배포물에 Copyright (c) 2026 Cursor와 [MIT 라이선스 전문](pstack/skills/deslop/LICENSE)을 포함합니다. 원고는 `EXTRA_SKILLS`로 등록하고 공통 스킬과 동일한 명시 호출 정책을 생성합니다. 원고의 해시도 설치본의 갱신 입력에 포함합니다. 원본이나 미러에 같은 이름의 경로가 생기면 자동으로 섞지 않고 충돌을 보고합니다.
 
 ```sh
 python3 codex/sync.py --offline
@@ -417,7 +438,7 @@ Ubuntu의 unit 작업은 공식 원본과 미러를 조회하고 소스별 diff,
 | conflict | 1 | 충돌 목록과 남아 있는 diff 확인 |
 | failed | 2 | 조회·데이터 검증 오류, 출력 경로 확인 |
 
-unit은 경로 판정, Python 회귀 및 실제 샌드박스 검사를 담당합니다. native는 신규 설치와 .7 갱신을 구분해 검사합니다. tools는 원본 테스트 의존성과 해시 고정 TLC·Lean을 임시 위치에 받습니다. 한 작업이 실패해도 다른 작업의 결과를 확인할 수 있습니다. 변환기, 고정본 또는 검증 사례를 바꿨다면 `python3 codex/port.py`로 설치본의 `scripts/update-inputs.json`도 재생성하세요.
+unit은 경로 판정, Python 회귀 및 실제 샌드박스 검사를 담당합니다. native는 신규 설치와 .7·.10 갱신을 구분해 검사합니다. tools는 원본 테스트 의존성과 해시 고정 TLC·Lean을 임시 위치에 받습니다. 한 작업이 실패해도 다른 작업의 결과를 확인할 수 있습니다. 변환기, 고정본 또는 검증 사례를 바꿨다면 `python3 codex/port.py`로 설치본의 `scripts/update-inputs.json`도 재생성하세요.
 
 ## 실모델 품질 평가
 
@@ -446,6 +467,7 @@ python3 codex/review_live.py "$report/live.json" --summary
 python3 codex/port.py --check
 python3 codex/port.py --output "$(mktemp -d)"
 python3 codex/test_close_agent.py
+python3 codex/test_deslop.py -v
 python3 codex/test_live.py -v
 uv run --no-project --script codex/test_migration.py -v
 uv run --no-project --script codex/test_runners.py -v
@@ -462,7 +484,8 @@ uv run --no-project --script codex/test_native.py --source Bon99yun/pstack-codex
 
 - `test_close_agent.py`는 종료 조건, 소유권·실행 중 거부, 이벤트 누락과 도구 등록을 검사합니다. `test_workflow.py`는 가짜 CLI와 실제 Git으로 충돌, 중단, 강제 종료, 권한, 재개, 재시도 및 불량 응답을 재현합니다.
 - `verify.py`는 설치된 파일, app-server의 `plugin/list`와 `skills/list`, 명시 호출·순차 대체, 스크립트와 제거를 확인합니다. `test_native.py`는 역할 등록·사용·해제, 병렬 실행과 복구, 링크 경로 거부, 실제 CLI 패치 도구를 통한 한글 파일 쓰기·반영·정리를 확인합니다.
-- [60개별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 60개 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 일반 요청과 없는 이름에서 주입이 없는지, 합성 오류가 전달되는지 검사합니다. `--upgrade`는 로컬 Git의 기존 .7 커밋에서 시작해 같은 임시 마켓플레이스를 갱신하고 다시 설치합니다.
+- [스킬별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 일반 요청과 없는 이름에서 주입이 없는지, 합성 오류가 전달되는지 검사합니다. `--upgrade`는 같은 임시 마켓플레이스에서 기존 .7과 .10의 활성 스킬 이름을 대조하고 .10에서 새 버전으로 갱신합니다.
+- [test_deslop.py](test_deslop.py)는 임시 Git 저장소에서 정리 전 결과 재사용, 부분 스테이징, 다른 파일 혼입, 검증 실패와 동시 변경을 검사합니다. [test_native.py](test_native.py)는 로컬 응답으로 단독 호출과 `poteto-mode`의 설치본 링크 읽기, 합성 코드 수정, 재검증, 테스트 커밋 대조를 재현합니다. 읽기 전용·푸시 전용 요청의 쓰기 차단은 CLI 샌드박스에서 확인합니다. 어떤 코드가 불필요한지 모델이 스스로 판단했거나 실제로 푸시했다는 검사는 아닙니다.
 - 두 통합 테스트는 별도 임시 HOME·CODEX_HOME과 테스트용 설정을 만들고, 실제 CLI의 모델 요청에는 로컬 서버가 합성 응답을 보냅니다. 사용자 설정·인증 파일 경로를 받거나 복사하지 않습니다. 실모델의 응답 품질이나 계정별 모델 권한은 검증하지 않습니다.
 
 원본 도구 테스트는 네트워크와 Bun, Node, npm을 사용할 수 있을 때 `bash codex/test-tools.sh`로 실행합니다. 외부 테스트 의존성을 임시 디렉터리에 설치합니다. 실제 TLC와 Lean 검사는 각각 `TLA2TOOLS`와 `LEAN_SYSROOT`가 없으면 건너뜁니다.

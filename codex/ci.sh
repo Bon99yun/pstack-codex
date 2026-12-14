@@ -49,7 +49,7 @@ case "$1" in
     ruff check --no-cache codex
     python codex/port.py --check
     failed=0
-    for suite in ci close_agent live sync runners migration workflow; do
+    for suite in ci close_agent deslop live sync runners migration workflow; do
       if ! python "codex/test_$suite.py" -v; then
         echo "::error::test_$suite failed"
         failed=1

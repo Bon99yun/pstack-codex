@@ -7,6 +7,7 @@ bro	Simplify the last reply	Restate your last message	Stop using jargon
 correct	Prevent repeated review mistakes	Find the mistake classes	recent commits
 create-formal-verification-skill	Check whether retries can lose state	Choose the target from the code	model checker
 create-verification-skill	Design an app verification harness	.agents/skills/verify-<app>/SKILL.md	Never weaken the journey
+deslop	Review the staged parser diff and explain what is safe to simplify	Never delete mechanically	Rerun affected checks after cleanup
 figure-it-out	Plan an unfamiliar investigation	design one	sequence of phases
 how	Explain the save path from its entry point	Trace the user's question yourself	follow one real input
 in-your-own-words	Restate the problem we are solving	user's goals	problem they're trying to solve

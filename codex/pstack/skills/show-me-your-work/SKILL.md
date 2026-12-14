@@ -9,6 +9,8 @@ Work directly and sequentially by default. Never delegate unless the user explic
 
 Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
 
+Before each authorized new commit, including commit-and-push, read and follow [deslop](../deslop/SKILL.md) here. Review the exact patch, clean only safe in-scope code and verify the final candidate. Stop on failure or drift. Never edit or create a commit for review-only or push-only requests.
+
 # Show me your work
 
 The helper requires POSIX and Python 3.9 or later. Resolve the approved directory with `pwd -P` first. For a catch-up request read the selected log only. If writes are outside scope, return the rows in chat. Otherwise set `skill_dir` to the absolute directory containing this loaded SKILL.md and `log` to an approved, unlinked project or scratch log. Keep one canonical log.

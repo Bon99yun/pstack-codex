@@ -10,6 +10,10 @@ User scope and current instructions govern every skill, role and playbook. A ski
 - Use only tools exposed by this session. Keep a checklist with update_plan or plain text. Ask via the available user input tool or chat for missing decisions. Search with rg or git grep. Use a scoped patch for requested edits. Check available MCP tools before relying on them. Prefer a local test or report a gap when a tool is absent.
 - Resolve each resource from the actual loaded SKILL.md, never by searching caches. In a playbook, scripts/ and playbooks/ refer to the enclosing poteto-mode folder. Quote absolute paths and run against the user's project. Do not edit the installed package. Read the sibling SKILL.md to compose a workflow. This does not start a new agent.
 
+## Before a commit
+
+Whenever pstack is asked to make a new commit, including commit-and-push, the owning session must read and follow [deslop](skills/deslop/SKILL.md) from this installation before each commit. Review the exact candidate, make only permitted behavior-preserving cleanups, then verify the final staged patch and compare the result before any authorized push. Stop on uncertainty, failure or drift. Do this in the same session without a second invocation. No global hook is installed. Keep reviews read-only and push-only requests on the existing SHA.
+
 ## Paths and explicit calls
 
 - A CLI user invokes `$pstack:how` or another exact plugin name. A terminal command needs a literal prompt, for example `codex exec --sandbox read-only '$pstack:how trace the save path'`. This starts a **new model turn**. Never run it to call a sibling skill from an existing conversation.

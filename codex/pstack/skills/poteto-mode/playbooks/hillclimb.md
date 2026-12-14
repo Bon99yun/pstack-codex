@@ -12,7 +12,7 @@ Core discipline: one change, one measurement, keep or revert. Never stack untest
    - Test one scoped change in isolation. Inspect the diff before measuring.
    - Measure before and after with the frozen harness, and run the regression gate.
    - Keep a change only if the metric moves beyond noise and the regression checks pass. Undo only your isolated attempt and preserve concurrent edits.
-   - Log each attempt and verdict. Commit only on request, staging only the accepted files.
+   - Log each attempt and verdict. For a requested commit follow [deslop](../../deslop/SKILL.md) on the accepted change and repeat the measurement after cleanup.
    Verify every iteration. Respect the agreed budget and stopping condition.
 6. Push past the first plateau. On a stall, several rejects in a row, pivot category, combine near-misses, re-read the source, or try something more radical before concluding the hill is climbed. Correctness and simplicity outrank the number. Revert a win that breaks behavior, and keep a simplification that holds the number (the **laziness-protocol** principle skill).
 7. Stop when the predicate is met, or when the remaining ideas are marginal and not worth their cost. Don't relax the predicate to meet it, and don't quit while cheap untried hypotheses remain. If you are stuck, surface it instead of spinning.

@@ -13,6 +13,7 @@ import test_workflow as workflow
 from pstack_contract import digest, encode
 
 RELEASES = {
+    10: "1fca0a34c9d84c60d8255e54cf8e6c07bfcb34d3",
     9: "fe1c8aff9bea0d50d756db719969361dfaae8f1c",
     8: "aa9fb6852c67d03bb01403ca2b2484c62b3a8e8a",
     4: "e3456ea0f073fd33bed91b62d0e59cfae362a5a5",
@@ -220,6 +221,9 @@ class Import(unittest.TestCase):
 
     def test_format2_from_v9(self):
         self.format2(9)
+
+    def test_format2_from_v10(self):
+        self.format2(10)
 
     def format2(self, version):
         self.old(version)

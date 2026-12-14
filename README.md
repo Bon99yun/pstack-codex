@@ -2,7 +2,7 @@
 
 [한국어 안내서](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md) · [Codex plugin source](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack) · [All skills](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack/skills)
 
-Use pstack to trace unfamiliar code before editing it, reproduce a bug, or check what a change could break before merging. This unofficial port of [Lauren Tan’s pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) packages those workflows as 60 skills you call explicitly in Codex CLI.
+Use pstack to trace unfamiliar code before editing it, reproduce a bug, or check what a change could break before merging. This unofficial port of [Lauren Tan’s pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) includes the shared workflows and a built-in Codex adaptation of deslop. Call a skill explicitly in Codex CLI.
 
 ## Install and verify
 
@@ -31,6 +31,17 @@ For help choosing a skill, try this prompt.
 ```text
 $pstack:poteto-help Which skill should I use to review a change before merging?
 ```
+
+## Clean code before committing
+
+```text
+$pstack:deslop Review the staged parser diff. Suggest changes only.
+$pstack:poteto-mode Fix the parser in src/parser.py, test it, and commit only that change. Do not push.
+```
+
+In the second example pstack already includes [deslop](codex/pstack/skills/deslop/SKILL.md). Before each authorized new commit the current session reviews the exact change, removes only proven noise within edit scope and reruns affected checks on the final staged patch. Partial staging, unrelated changes that could affect the checks, failed tests or a changed candidate stop the commit and push. Pushing an existing commit alone leaves code and history alone.
+
+This workflow uses Git and a bundled Python 3.9+ helper with no third-party dependencies. The helper compares the candidate before and after each explicit test command. The session judges the edits and owns the commit. There is no Git hook, background model or effect on raw shell commits. Use `$pstack:unslop` for prose and `$pstack:no-comments` for comment audits.
 
 ## Permissions and optional tools
 
@@ -70,6 +81,8 @@ The [integration tests](https://github.com/Bon99yun/pstack-codex/blob/pstack-cod
 ## Credits and license
 
 Copyright © 2026 Lauren Tan. The [MIT license](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/pstack/LICENSE) covers pstack and its Codex port. The port also uses [common skill adaptations from backnotprop](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37).
+
+The built-in code cleanup workflow adapts [Cursor Team Kit’s deslop](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md), copyright (c) 2026 Cursor. The plugin includes its [MIT license](codex/pstack/skills/deslop/LICENSE). No separate Team Kit installation is needed.
 
 This fork retains the [Cursor plugin collection](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/.cursor-plugin/marketplace.json). The Codex marketplace installs only `codex/pstack/`. Other plugins have their own licenses.
 

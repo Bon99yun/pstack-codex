@@ -9,6 +9,8 @@ Work directly and sequentially by default. Never delegate unless the user explic
 
 Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
 
+Before each authorized new commit, including commit-and-push, read and follow [deslop](../deslop/SKILL.md) here. Review the exact patch, clean only safe in-scope code and verify the final candidate. Stop on failure or drift. Never edit or create a commit for review-only or push-only requests.
+
 # Help
 
 Answer without starting the workflow. Show a literal `$pstack:how trace the login request without edits` example for navigation or use the requested skill instead. For terminal examples put the entire prompt in single quotes to avoid shell expansion. Read the relevant sibling skill and give one copyable prompt, the expected evidence and the relevant file path. Use [recipes](references/recipes.md) or [prompting](references/prompting.md) for examples.
@@ -16,7 +18,8 @@ Answer without starting the workflow. Show a literal `$pstack:how trace the logi
 - Setup and routing → `$pstack:setup-pstack`, `$pstack:poteto-mode` and its playbooks.
 - Understand → how, why, teach, recall, ketchup. Refine a request with sharpen or reframe.
 - Design and implement → architect, arena, figure-it-out, tdd and the matching principle.
-- Review → blast-radius, interrogate, no-comments, no-prose, unslop.
+- Review → blast-radius, interrogate or no-prose. Use `$pstack:unslop` for prose and `$pstack:no-comments` for a comment audit.
+- Clean changed code → `$pstack:deslop review the staged diff without edits`. A pstack request to make a commit already includes this review and final checks. No Git hook or separate installation.
 - Verify → create-verification-skill, maintain-verification-skill, their formal variants and statechart.
 - Compare or partition → arena or swarm. Invoking either alone runs the passes sequentially. See [Codex limits](../../CODEX.md).
 - Optional native roles, bounded CLI execution and recovery → [RUNS.md](../../RUNS.md). Explain the opt-in gates without starting a run.
