@@ -20,6 +20,8 @@ def parser():
     agent = commands.add_parser("agents", help="manage owned project role files", allow_abbrev=False)
     agent.add_argument("action", choices=("install", "update", "status", "remove"))
     agent.add_argument("--routes", type=Path, help="explicit model/effort map for install or update")
+    migration = commands.add_parser("migrate", allow_abbrev=False, help="import a verified .4 through .7 checkpoint")
+    migration.add_argument("plan", type=Path)
     for action in ("check", "run", "resume"):
         cmd = commands.add_parser(action, allow_abbrev=False, help={
             "check": "validate a plan and its write paths without model calls",
@@ -107,6 +109,11 @@ def dispatch(args):
         check_scopes(root, [p for task in plan["tasks"] for p in task["write_paths"]])
         return {"id": plan["id"], "tasks": [t["id"] for t in plan["tasks"]], "authorized": False, "git_root": str(root),
                 "max_depth": plan["max_depth"], "max_parallel": plan["max_parallel"]}
+    if action == "migrate":
+        from pstack_migration import migrate
+        plan = plan_from(args.plan)
+        with exclusive(root):
+            return migrate(root, location(root, plan["id"]), plan)
     if action in ("run", "resume"):
         plan = plan_from(args.plan)
         require(args.delegate, "delegation requires explicit user request and host permission, use --delegate")

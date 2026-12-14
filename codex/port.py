@@ -26,7 +26,7 @@ NATIVE.update(f"skills/poteto-mode/playbooks/{name}.md" for name in NATIVE_BOOKS
 NATIVE.update(f"agents/pstack-{role}.toml" for role in
               ("explorer", "implementer", "reviewer", "verifier", "writer", "experimenter", "comment-sicko"))
 NATIVE.update(f"scripts/pstack_{module}.py" for module in
-              ("agents", "cli", "contract", "flow", "git", "guard", "integration", "jobs", "protocol", "rpc", "runners", "usage"))
+              ("agents", "cli", "contract", "flow", "git", "guard", "integration", "jobs", "migration", "protocol", "rpc", "runners", "usage"))
 NATIVE.update({"RUNS.md", "examples/inspect.json", "examples/edit.json", "examples/pipeline.json", "schemas/result.json", "scripts/locate.py"})
 
 DESCRIPTIONS = {

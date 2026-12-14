@@ -54,7 +54,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.6"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.7"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -65,24 +65,24 @@ class Project:
         print("installed and discovered", installed["version"], flush=True)
 
     def previous(self, folder):
-        # Only the known local .6 tree. Replace the test marketplace in place.
+        # Only the known local .7 tree. Replace the test marketplace in place.
         source = folder / "market"
         source.mkdir()
         archive = subprocess.check_output(
-            ["git", "archive", "7e71fa4128bb81cb116bd39a417ae0392dc39dcf",
+            ["git", "archive", "75507798e71046d609abfc3b1e026edbcfbdc2ac",
              ".agents/plugins/marketplace.json", "codex/pstack"], cwd=port.HERE.parent, env=self.env)
         subprocess.run(["tar", "-xf", "-"], input=archive, cwd=source, env=self.env, check=True)
         self.run("codex", "plugin", "marketplace", "add", source)
         old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
         old_path = Path(old["installedPath"]).resolve()
-        assert old["version"] == "0.15.51-codex.6" and old_path.is_relative_to(self.codex)
+        assert old["version"] == "0.15.51-codex.7" and old_path.is_relative_to(self.codex)
         check_server(self.root, self.env, old_path)
         self.run(sys.executable, old_path / "scripts/pstack_codex.py", "agents", "install")
         shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
         self.run("codex", "plugin", "remove", PLUGIN)
         assert not old_path.exists()
-        print("isolated .6 installation and local marketplace refresh passed", flush=True)
+        print("isolated .7 installation and local marketplace refresh passed", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -574,7 +574,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="start from the local .6 release")
+    parser.add_argument("--upgrade", action="store_true", help="start from the local .7 release")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

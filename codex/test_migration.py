@@ -1,0 +1,190 @@
+"""Use the actual historical launchers. Only the model and its app-server are synthetic."""
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+import test_workflow as workflow
+from pstack_contract import digest, encode
+
+RELEASES = {
+    4: "e3456ea0f073fd33bed91b62d0e59cfae362a5a5",
+    5: "a944c6ab3cd006eac74c8516ca226e33f109ce30",
+    6: "7e71fa4128bb81cb116bd39a417ae0392dc39dcf",
+    7: "75507798e71046d609abfc3b1e026edbcfbdc2ac",
+}
+
+
+class Import(unittest.TestCase):
+    def setUp(self):
+        self.w = workflow.Workflow()
+        self.w.setUp()
+        self.addCleanup(self.w.doCleanups)
+        self.path = self.w.folder / "checkpoint.json"
+        self.backup = self.w.folder / "checkpoint.v1.json"
+
+    def old(self, version=7):
+        w = self.w
+        archive = subprocess.check_output(["git", "archive", RELEASES[version], "codex/pstack",
+                                           "codex/fixtures/fake_codex.py"], cwd=workflow.HERE.parent, env=w.env)
+        folder = w.home / "release"
+        folder.mkdir()
+        subprocess.run(["tar", "-xf", "-"], cwd=folder, input=archive, check=True)
+        self.entry = folder / "codex/pstack/scripts/pstack_codex.py"
+        self.assertTrue(self.entry.is_file())
+        self.original = (w.home / "codex").read_bytes()
+        (w.home / "codex").write_bytes((folder / "codex/fixtures/fake_codex.py").read_bytes())
+        w.cli = [sys.executable, str(self.entry)]
+
+    def run_old(self, *flags, code=0, action="run"):
+        response = self.w.call(action, self.w.plan, "--delegate", *flags, code=code, entry=self.entry)
+        return json.loads(response)
+
+    def upgrade(self):
+        (self.w.home / "codex").write_bytes(self.original)
+        self.w.cli = [sys.executable, str(workflow.ENTRY)]
+        self.raw = self.path.read_bytes()
+
+    def migrate(self, code=0):
+        return self.w.call("migrate", self.w.plan, code=code)
+
+    def test_cancelled_writer_and_success(self):
+        w = self.w
+        self.old()
+        w.define(workflow.task("done"), workflow.task("writer", "write-hang", "left.txt"), workflow.task("next"))
+        proc = w.background("--allow-write")
+        child = w.wait_event("child")
+        self.assertIn("owns", self.migrate(code=2))
+        w.call("cancel", "test", entry=self.entry)
+        proc.communicate(timeout=12)
+        self.assertEqual(proc.returncode, 1)
+        w.gone(child["child"])
+        self.upgrade()
+        self.assertIn("migrate", w.execute("--allow-write", action="resume", code=2))
+        self.assertTrue(self.migrate()["migrated"])
+        self.assertEqual(self.backup.read_bytes(), self.raw)
+        self.assertFalse(self.migrate()["migrated"])
+        self.assertEqual(w.call("status", "test", code=1)["counts"],
+                         {"succeeded": 1, "cancelled": 1, "pending": 1})
+        w.execute(action="resume", code=2)
+        w.call("resume", w.plan, "--allow-write", code=2)
+        report = w.execute("--retry-interrupted", "--allow-write", action="resume", code=1)
+        self.assertEqual(report["counts"], {"succeeded": 2, "cancelled": 1})
+        self.assertEqual([e["task"] for e in w.events("start")], ["done", "writer", "next"])
+        self.assertEqual((Path(child["cwd"]) / "left.txt").read_text(), "edited writer\n")
+        self.assertEqual((w.root / "left.txt").read_text(), "original\n")
+
+    def test_sigkill(self):
+        self.old()
+        w = self.w
+        w.define(workflow.task("lost", "hang"), workflow.task("next"))
+        proc = w.background()
+        child = w.wait_event("child")
+        proc.kill()
+        proc.communicate(timeout=10)
+        w.gone(child["child"])
+        self.upgrade()
+        self.migrate()
+        self.assertEqual(w.execute(action="resume", code=1)["counts"], {"interrupted": 1, "succeeded": 1})
+        self.assertEqual(len(w.events("start")), 2)
+
+    def test_repair_and_digest(self):
+        self.old()
+        w = self.w
+        w.pipeline("check-both", test="test_safe.py", trigger="@test")
+        first = self.run_old("--allow-write", code=1)["bundle"]
+        second = self.run_old("--allow-write", "--allow-repair", "--trust-test", first["digest"],
+                              action="resume", code=1)["bundle"]
+        final = self.run_old("--allow-write", "--trust-test", second["digest"], action="resume")
+        self.upgrade()
+        self.migrate()
+        report = w.call("status", "test", code=1)
+        self.assertEqual(report["history"], final["history"])
+        self.assertEqual(report["usage"], final["usage"])
+        self.assertEqual(report["bundle"]["status"], "awaiting_approval")
+        w.call("apply", "test", second["id"], "--digest", second["digest"], "--confirm", code=2)
+        w.execute("--allow-write", "--trust-test", first["digest"], action="resume", code=2)
+        count = len(w.events("start"))
+        w.execute("--allow-write", "--trust-test", second["digest"], action="resume")
+        self.assertEqual(len(w.events("start")), count)
+        w.call("apply", "test", second["id"], "--digest", second["digest"], "--confirm")
+        w.call("apply", "test", second["id"], "--digest", second["digest"], "--confirm", code=2)
+
+    def test_applied_and_budget_preserved(self):
+        self.old()
+        w = self.w
+        w.define(workflow.task("one", "write", "left.txt"), workflow.task("more"), budget={"tokens": 20})
+        prior = self.run_old("--allow-write", code=1)
+        w.call("apply", "test", "one", "--confirm", entry=self.entry)
+        self.upgrade()
+        self.migrate()
+        current = w.execute("--allow-write", action="resume", code=1)
+        self.assertEqual(current["tasks"]["one"]["transfer"], "applied")
+        self.assertEqual(current["usage"], prior["usage"])
+        self.assertEqual(len(w.events("start")), 1)
+        w.call("apply", "test", "one", "--confirm", code=2)
+
+    def test_tamper_backup_and_restart(self):
+        self.old()
+        w = self.w
+        w.define(workflow.task("a"))
+        self.run_old()
+        self.upgrade()
+        for field, value in (("version", "0.15.51-codex.77"), ("format", 2), ("plan_sha256", "abc")):
+            obj = json.loads(self.raw)
+            obj["state"][field] = value
+            obj["sha256"] = digest(encode(obj["state"]))
+            self.path.write_bytes(encode(obj))
+            self.migrate(code=2)
+        for key, value in (("status", "pending"), ("write_paths", ["a"]), ("role", "writer")):
+            obj = json.loads(self.raw)
+            obj["state"]["tasks"]["a"][key] = value
+            obj["sha256"] = digest(encode(obj["state"]))
+            self.path.write_bytes(encode(obj))
+            self.migrate(code=2)
+        self.assertFalse(self.backup.exists())
+        self.path.write_bytes(self.raw)
+        self.backup.symlink_to(self.path)
+        self.migrate(code=2)
+        self.backup.unlink()
+        self.backup.write_bytes(b"bad")
+        self.backup.chmod(0o600)
+        self.migrate(code=2)
+        self.assertEqual(self.path.read_bytes(), self.raw)
+        self.backup.write_bytes(self.raw)  # crash between backup and replace
+        self.migrate()
+        seal = w.folder / "migration.json"
+        seal.unlink()  # crash between replace and completion marker
+        w.execute(action="resume", code=2)
+        self.assertFalse(self.migrate()["migrated"])
+        self.backup.write_bytes(b"changed")
+        w.call("status", "test", code=2)
+        self.backup.write_bytes(self.raw)
+        self.path.write_bytes(self.raw)
+        self.migrate(code=2)  # refuse reimport after a committed migration
+        self.assertEqual(len(w.events("start")), 1)
+
+    def earlier(self, version):
+        self.old(version)
+        self.w.define(workflow.task("a"))
+        self.run_old()
+        self.upgrade()
+        self.assertEqual(self.migrate()["from"], "0.15.51-codex." + str(version))
+        report = self.w.execute(action="resume")
+        self.assertEqual(len(self.w.events("start")), 1)
+        if version == 4:
+            self.assertIsNone(report["usage"]["tokens"])
+
+    def test_v4(self):
+        self.earlier(4)
+
+    def test_v5(self):
+        self.earlier(5)
+
+    def test_v6(self):
+        self.earlier(6)
+
+
+if __name__ == "__main__":
+    unittest.main()

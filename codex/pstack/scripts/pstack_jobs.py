@@ -74,7 +74,7 @@ def new_state(owner, plan):
         rows[task["id"]] = {"id": task["id"], "role": task["role"], "write_paths": task["write_paths"],
                             "route": task_route(plan, task), "status": "pending", "attempts": [],
                             "depends_on": task["depends_on"], "combined": task.get("combined", False)}
-    return {"format": 1, "version": PLUGIN["version"], "id": plan["id"], "owner": owner, "tasks": rows,
+    return {"format": 2, "version": PLUGIN["version"], "id": plan["id"], "owner": owner, "tasks": rows,
             "plan_sha256": digest(encode(plan)), "active": None, "max_parallel": plan["max_parallel"],
             "budget": plan["budget"], "integration": plan.get("integration"), "history": []}
 
@@ -89,7 +89,10 @@ def load(root, folder, plan=None):
     require(isinstance(data, dict) and isinstance(data.get("state"), dict)
             and digest(encode(data["state"])) == data.get("sha256"), "damaged checkpoint, preserve run folder")
     state = data["state"]
-    require(state["format"] == 1 and state["id"] == folder.name, "wrong checkpoint format or run id")
+    require(state["format"] == 2 and state["version"] == PLUGIN["version"] and state["id"] == folder.name,
+            "wrong checkpoint format, version or run id. For supported old runs use migrate PLAN")
+    from pstack_migration import verify_import
+    verify_import(folder, state)
     current = identity(root)
     require(all(state["owner"][k] == current[k] for k in ("root", "git_dir", "inode", "uid")),
             "checkpoint owner or checkout mismatch")
