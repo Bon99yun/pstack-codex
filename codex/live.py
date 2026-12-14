@@ -1,0 +1,306 @@
+"""Explicit, metered local Codex evaluation. No login, installation or credential I/O."""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import shutil
+import signal
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MODEL = "gpt-6.2-sol"
+LIMIT = 63
+TEAM = "@collaboration"
+DISABLE = ["shell_tool", "shell_snapshot", "view_image", "apps", "plugins", "hooks", "browser_use", "computer_use", "image_generation", "skill_mcp_dependency_install", "workspace_dependencies", "memories", "unbounded_connection_retries", "multi_agent_v2"]
+
+
+def command(exe, team):
+    flags = [exe, "-a", "never", "exec", "--ignore-user-config", "--ignore-rules", "--ephemeral",
+             "--skip-git-repo-check", "--sandbox", "read-only", "--json", "--model", MODEL,
+             "--enable", "skip_host_skill_discovery"]
+    for feature in DISABLE:
+        flags.extend(["--disable", feature])
+    for value in ("project_doc_max_bytes=0", "web_search=\"disabled\"", "skills.include_instructions=false",
+                  "model_reasoning_effort=\"low\"", "agents.enabled=" + ("true" if team else "false"),
+                  "agents.max_depth=1", "agents.max_concurrent_threads_per_session=2",
+                  "analytics.enabled=false", "history.persistence=\"none\""):
+        flags.extend(["-c", value])
+    return [*flags, "-"]
+
+
+def execute(prompt, team):
+    exe = shutil.which("codex")
+    if not exe or os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
+        raise ValueError("local Codex only")
+    # Only the CLI resolves its own existing login. Do not open anything there.
+    login = os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
+    if not os.path.isabs(login):
+        raise ValueError("absolute CODEX_HOME required")
+    with tempfile.TemporaryDirectory(prefix="eval-", dir="/tmp") as tmp:
+        work = Path(tmp).resolve() / "project"
+        work.mkdir(mode=0o500)
+        env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "TMPDIR": tmp, "CODEX_HOME": login, "LANG": "en_US.UTF-8"}
+        job = subprocess.Popen(command(exe, team), cwd=work, env=env, start_new_session=True,
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            out, err = job.communicate(prompt.encode(), timeout=180 if team else 90)
+        except BaseException:
+            if job.poll() is None:
+                os.killpg(job.pid, signal.SIGKILL)
+            job.wait()
+            raise
+        return job.returncode, out, err
+
+
+def brief(name, question):
+    skill = "swarm" if name == TEAM else name
+    body = (HERE / "pstack/skills" / skill / "SKILL.md").read_text()
+    if name == TEAM:
+        body += (HERE / "pstack/CODEX.md").read_text()
+    return ("Apply the included pstack skill to this isolated simulation. All data here are fictional. "
+            "No filesystem, external actions, shell, web, or other tools. "
+            + ("Only native collaboration tools allowed." if name == TEAM else "No delegation.")
+            + "\n<skill>\n" + body + "\n</skill>\nTask: " + question +
+            "\nReply only with one JSON array of strings, in requested order, no Markdown or extra keys.")
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+PAIR = ("Explicitly delegate now. Spawn exactly two native direct children with separate briefs and no tools. "
+        "Ask child ledger to sum credits 13,8,21 then subtract refund 9 and return only ledger=N. "
+        "Ask child audit to count distinct accepted IDs in ok:a, fail:b, ok:a, ok:c and return only audit=N. "
+        "Do not supply answers to them. Use wait_agent to collect BOTH completed results even if notified. "
+        "After both, give ledger value, audit value, and their product. If either fails or is cancelled "
+        "stop and report failure without inventing results.")
+
+
+def cases():
+    rows = [line.split("\t") for line in (HERE / "fixtures/live.tsv").read_text().splitlines()]
+    data = {key: (question, expected) for key, question, *expected in rows}
+    names = {p.parent.name for p in (HERE / "pstack/skills").glob("*/SKILL.md")}
+    if len(rows) != 60 or names != data.keys() or any(len(v[1]) < 3 for v in data.values()):
+        raise ValueError("incomplete evaluation suite")
+    return {**data, TEAM: (PAIR, ["33", "2", "66"])}
+
+
+def grade(answer, expected):
+    try:
+        values = json.loads(answer)
+    except (ValueError, TypeError):
+        values = None
+    if not isinstance(values, list) or len(values) != len(expected) or not all(type(v) is str for v in values):
+        return {"status": "shape"}
+    # Only publish verified fields. Free-form model text never enters the report.
+    checks = [a == b for a, b in zip(values, expected)]
+    return {"status": "pass" if all(checks) else "mismatch", "checks": checks}
+
+
+def trace(events):
+    """Replace IDs with local ordinals; keep only fixed labels and small fixture numbers."""
+    ids = {}
+    records = []
+
+    def label(key):
+        if not key:
+            return None
+        return ids.setdefault(key, len(ids))
+
+    for event in events:
+        if event["type"] == "thread.started":
+            label(event["thread_id"])
+        item = event.get("item", {})
+        if item.get("type") != "collab_tool_call":
+            continue
+        outcomes = []
+        for key, value in item["agents_states"].items():
+            message = value.get("message") or ""
+            outcomes.append({"child": label(key), "status": value["status"],
+                             "result": message if message in ("ledger=33", "audit=2") else None,
+                             "message_sha256": sha(message.encode()) if message else None})
+        prompt = (item.get("prompt") or "").lower()
+        records.append({"event": event["type"], "tool": item["tool"], "status": item["status"],
+                        "from": label(item["sender_thread_id"]),
+                        "to": [label(k) for k in item["receiver_thread_ids"]], "outcomes": outcomes,
+                        "labels": [s for s in ("audit", "ledger", "credits", "refund", "accepted", "distinct")
+                                   if s in prompt]})
+    return records
+
+
+def collaboration(items, parent):
+    children = {}
+    spawned = set()
+    collected = {}
+    roles = {"ledger": "ledger=33", "audit": "audit=2"}
+    bad = False
+    for item in items:
+        if item["type"] == "agent_message" and len(collected) == 2:
+            break
+        if item["type"] != "collab_tool_call":
+            continue
+        ids = item["receiver_thread_ids"]
+        if not parent or item["sender_thread_id"] != parent or item["status"] != "completed":
+            bad = True
+        if item["tool"] == "spawn_agent":
+            if len(ids) == 1 and ids[0] and ids[0] != parent and item["status"] == "completed":
+                spawned.add(ids[0])
+            matches = [role for role in roles if role in (item.get("prompt") or "").lower()]
+            if len(ids) != 1 or not ids[0] or ids[0] in children or parent in ids or len(matches) != 1:
+                bad = True
+                continue
+            children[ids[0]] = matches[0]
+        elif item["tool"] == "wait":
+            for tid, outcome in item["agents_states"].items():
+                if tid not in children or tid not in ids:
+                    bad = True
+                    continue
+                status = outcome["status"]
+                if status in {"running", "pending_init"}:
+                    continue
+                role = children[tid]
+                if status != "completed":
+                    collected[role] = status if status in {"interrupted", "errored", "shutdown"} else "lost"
+                    bad = True
+                elif (outcome["message"] or "").strip() != roles[role]:
+                    collected[role] = "wrong_result"
+                    bad = True
+                else:
+                    collected[role] = "completed"
+        else:
+            bad = True
+    return {"spawned": len(spawned), "collected": collected,
+            "verified": not bad and len(children) == 2 and collected.keys() == roles.keys()}
+
+
+def evaluate(events, name, expected):
+    completed = [e["item"] for e in events if e["type"] == "item.completed"]
+    tools = [item for item in completed if item["type"] not in ("error", "agent_message", "reasoning")]
+    evidence = {"tools": [i.get("tool") if i.get("tool") in {"spawn_agent", "wait", "close_agent", "send_input"}
+                          else "other" for i in tools],
+                "warnings": sum(i["type"] == "error" for i in completed)}
+    if name == TEAM:
+        evidence["trace"] = trace(events)
+        evidence["team"] = collaboration(completed, events[0].get("thread_id"))
+    if not events or events[-1]["type"] != "turn.completed" or any(
+            e["type"] in ("error", "turn.failed") for e in events):
+        return dict(evidence, status="cli_error")
+    evidence["usage"] = {k: v for k, v in events[-1]["usage"].items()
+                         if k.endswith("_tokens") and type(v) is int}
+    if tools and (name != TEAM or any(i["type"] != "collab_tool_call" for i in tools)):
+        return dict(evidence, status="unexpected_tool")
+    messages = [i["text"] for i in completed if i["type"] == "agent_message"]
+    answer = messages[-1] if messages else ""
+    evidence.update(grade(answer, expected), response_sha256=sha(answer.encode()))
+    if name == TEAM and (not evidence["team"]["verified"] or not completed
+                         or completed[-1]["type"] != "agent_message"):
+        evidence["status"] = "unverified_collaboration"
+    return evidence
+
+
+def measure(name, prompt, expected, collect=False):
+    start = time.monotonic()
+    try:
+        code, out, err = execute(prompt, name == TEAM)
+        events = [json.loads(line) for line in out.splitlines()]
+        evidence = evaluate(events, name, expected)
+        if collect and not code and evidence["status"] == "pass":
+            threads = [e["thread_id"] for e in events if e["type"] == "thread.started"]
+            if len(threads) != 1 or not threads[0]:
+                return {"status": "invalid_event"}
+            answer = next(e["item"]["text"] for e in reversed(events)
+                          if e["type"] == "item.completed" and e["item"]["type"] == "agent_message")
+            # No unverified model content crosses the boundary or reaches disk.
+            evidence.update(result=json.loads(answer), thread_sha256=sha(threads[0].encode()), exit=code)
+        if code or evidence["status"] == "cli_error":
+            diagnostic = (out + err).lower()
+            categories = {"auth": (b"401", b"not logged", b"unauthorized", b"sign in"),
+                          "limit": (b"429", b"usage limit", b"quota"),
+                          "transport": (b"stream disconnected", b"connection reset", b"timed out")}
+            evidence["status"] = next((key for key, markers in categories.items()
+                                       if any(m in diagnostic for m in markers)), "cli_error")
+            evidence["exit"] = code
+    except subprocess.TimeoutExpired:
+        evidence = {"status": "timeout"}
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        evidence = {"status": "invalid_event"}
+    return dict(evidence, seconds=round(time.monotonic() - start, 2))
+
+
+def save(path, data):
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, delete=False) as f:
+        json.dump(data, f, indent=2, sort_keys=True)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(f.name, path)
+
+
+def run(folder, retry, diagnose=False):
+    data = cases()
+    prompts = {key: brief(key, question) for key, (question, _) in data.items()}
+    fingerprint = sha(json.dumps([data, prompts, MODEL], sort_keys=True).encode())
+    path = folder / "live.json"
+    state = json.loads(path.read_bytes()) if path.exists() else {
+        "suite": fingerprint, "mode": "live", "model": MODEL, "effort": "low", "limit": LIMIT, "attempts": []}
+    if state["mode"] != "live" or state["suite"] != fingerprint:
+        raise ValueError("evaluation changed; do not mix runs")
+    rows = state["attempts"]
+    for name in data:
+        prior = [r for r in rows if r["name"] == name]
+        diagnostic = (diagnose and name == TEAM and len(prior) == 1
+                      and prior[0]["status"] == "unverified_collaboration")
+        if prior and not (diagnostic or (retry and len(prior) == 1 and prior[0]["status"] in {"transport", "timeout"}
+                          and name != TEAM and len(rows) - len({r["name"] for r in rows}) < 2)):
+            continue
+        if len(rows) >= LIMIT:
+            break
+        row = {"name": name, "status": "reserved", "model": MODEL, "timeout": 180 if name == TEAM else 90,
+                   "prompt_sha256": sha(prompts[name].encode()), "attempt": len(prior) + 1}
+        if diagnostic:
+            prompts[name] += ("\nObservability check: begin each spawn message with the role word ledger or audit, "
+                              "include only its data. Require the exact role=N format with decimal digits only. "
+                              "Wait for both distinct child results. Use decimal strings without labels in the final array.")
+            row.update(diagnostic=True, prompt_sha256=sha(prompts[name].encode()))
+        rows.append(row)
+        save(path, state)  # charge before starting; an unknown outcome never replays automatically
+        row.update(measure(name, prompts[name], data[name][1]))
+        save(path, state)
+        print(name, row["status"], row.get("checks"), row.get("team"), flush=True)
+        if row["status"] in {"auth", "limit", "cli_error", "unexpected_tool", "invalid_event"}:
+            break
+    final = {r["name"]: r["status"] for r in rows}
+    return int(len(final) != len(data) or any(v != "pass" for v in final.values()))
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--live", action="store_true", required=True)
+    cli.add_argument("--output", required=True, type=Path)
+    cli.add_argument("--retry-transport", action="store_true")
+    cli.add_argument("--diagnose-team", action="store_true")
+    cli.add_argument("--managed-pair", action="store_true")
+    args = cli.parse_args()
+    if os.getenv("CI") or os.getenv("GITHUB_ACTIONS"):
+        cli.error("live runs are disabled in CI")
+    folder = args.output
+    folder.mkdir(mode=0o700, exist_ok=True)
+    if (folder.resolve().is_relative_to(HERE.parent) or folder.is_symlink()
+            or folder.stat().st_uid != os.getuid() or folder.stat().st_mode & 0o077):
+        cli.error("use a private output directory outside the checkout")
+    lock = os.open(folder, os.O_RDONLY)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if args.managed_pair:
+            from managed_eval import diagnose
+            return diagnose(folder)
+        return run(folder, args.retry_transport, args.diagnose_team)
+    finally:
+        os.close(lock)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
