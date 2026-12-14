@@ -56,6 +56,10 @@ def summary(data):
                     "failed_fields": [i + 1 for i, ok in enumerate(row.get("checks", [])) if not ok]}
         if exact == "mismatch" and key != live.TEAM:
             evidence["secondary_audit"] = audit(row, expected)
+        if key == "reflect" and exact in {"pass", "mismatch"}:
+            labels = row.get("reflect_actions")
+            evidence["reflect_action"] = next(
+                (label for label in live.REFLECT_ACTIONS if labels == [label]), "unknown")
         detailed.append(evidence)
     skills = [r for r in detailed if r["name"] != live.TEAM]
     return {"mode": "live", "requested_model": data["model"], "calls": len(attempts),
