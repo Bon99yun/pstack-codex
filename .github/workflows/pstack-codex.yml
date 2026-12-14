@@ -2,6 +2,45 @@ name: pstack Codex regression
 on:
   push:
     branches: [pstack-codex]
+    # Tag pushes bypass paths. Include the plugin's own X.Y.Z-codex.N versions.
+    tags:
+      - 'pstack-codex-v[0-9]+.[0-9]+.[0-9]+'
+      - 'pstack-codex-v[0-9]+.[0-9]+.[0-9]+-codex.[0-9]+'
+    # Keep these globs in sync with the Mac plan (see codex/test_ci.py).
+    paths:
+      - '.github/workflows/**'
+      - '.github/actions/**'
+      - '.agents/plugins/**'
+      - 'codex/pstack/.codex-plugin/**'
+      - 'pstack/plugin.json'
+      - 'codex/sources.json'
+      - 'codex/ci/**'
+      - 'codex/pstack/scripts/**'
+      - 'codex/**.py'
+      - '!codex/guidance.py'
+      - '!codex/review_live.py'
+      - '!codex/pstack/scripts/pstack_flow.py'
+      - '!codex/pstack/scripts/pstack_usage.py'
+      - '!codex/pstack/scripts/update-inputs.json'
+      - 'codex/**.sh'
+      - 'codex/pre-push'
+      - 'codex/pstack/skills/**/scripts/**'
+      - 'pstack/skills/**/scripts/**'
+      - 'codex/**.lock'
+      - 'codex/requirements*.txt'
+      - 'codex/pyproject.toml'
+      - 'codex/package*.json'
+      - 'codex/.python-version'
+      - 'codex/.node-version'
+      - 'requirements*.txt'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'bun.lock'
+      - '.python-version'
+      - '.node-version'
+      - '.gitattributes'
   workflow_dispatch:
 
 permissions:
@@ -9,20 +48,28 @@ permissions:
 
 jobs:
   regression:
-    if: github.repository == 'Bon99yun/pstack-codex' && github.ref == 'refs/heads/pstack-codex'
+    if: >-
+      github.repository == 'Bon99yun/pstack-codex' && !github.event.deleted &&
+      (github.ref == 'refs/heads/pstack-codex' ||
+       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pstack-codex-v')))
     strategy:
       fail-fast: false
       matrix:
         # Each required suite publishes logs independently of long model-checker runs.
         suite: [native, unit, tools]
-        os: [ubuntu-22.04, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-22.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Require a release commit from pstack-codex
+        id: source
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            git merge-base --is-ancestor HEAD refs/remotes/origin/pstack-codex
+          fi
       - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c # v6.0.0
         with:
           python-version: '3.13'
@@ -36,7 +83,7 @@ jobs:
           set -euo pipefail
           # On Jammy keep the pinned Codex sandbox's bundled bubblewrap when
           # no system binary is preinstalled. Both denial probes are mandatory.
-          if [[ "$RUNNER_OS" == Linux ]] && command -v bwrap; then
+          if command -v bwrap; then
             bwrap --version
           fi
           rustbin=$(dirname "$(rustup which rustc)")
@@ -44,22 +91,16 @@ jobs:
           mkdir -p "$CODEX_HOME"
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check \
-            jsonschema==4.25.1 psutil==7.1.3 websockets==15.0.1 ruff==0.17.7
-          case "$(uname -s)-$(uname -m)" in
-            Darwin-arm64) bun=darwin-aarch64 ;;
-            Darwin-x86_64) bun=darwin-x64 ;;
-            Linux-x86_64) bun=linux-x64 ;;
-            *) exit 1 ;;
-          esac
+            -r codex/requirements-ci.txt
           npm install --prefix "$HOME" --ignore-scripts --no-audit --no-fund \
-            @openai/codex@0.177.4 "@oven/bun-$bun@1.4.5"
+            @openai/codex@0.177.4 @oven/bun-linux-x64@1.4.5
           bins=("$HOME"/node_modules/@openai/codex-*/vendor/*/bin/codex)
           test "${#bins[@]}" -eq 1
           test -x "${bins[0]}"
           echo "$rustbin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           echo "$(dirname "${bins[0]}")" >> "$GITHUB_PATH"
-          echo "$HOME/node_modules/@oven/bun-$bun/bin" >> "$GITHUB_PATH"
+          echo "$HOME/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
       - name: Review official and mirror heads
         if: matrix.suite == 'unit'
         shell: bash
@@ -68,15 +109,15 @@ jobs:
           env -i PATH="$PATH" HOME="$RUNNER_TEMP/source-home" CODEX_HOME="$RUNNER_TEMP/source-home/codex" \
             CI=true python -B codex/pstack/scripts/pstack_codex.py update --checkout . --output "$RUNNER_TEMP/review"
       - name: Preserve diffs even on a conflict or fetch error
-        if: always() && matrix.suite == 'unit'
+        if: always() && steps.source.outcome == 'success' && matrix.suite == 'unit'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: source-review-${{ matrix.os }}-${{ github.sha }}
+          name: source-review-ubuntu-22.04-${{ github.sha }}
           if-no-files-found: error
           retention-days: 14
           path: |
             ${{ runner.temp }}/review/*.json
             ${{ runner.temp }}/review/*.diff
       - name: Run required ${{ matrix.suite }} suite
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
         run: bash codex/ci.sh "${{ matrix.suite }}"

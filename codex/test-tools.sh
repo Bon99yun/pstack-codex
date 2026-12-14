@@ -38,7 +38,13 @@ done
 cd "$HOME/statechart/scripts"
 cp -R "$root/../pstack/skills/statechart/scripts/test" .
 npm install --ignore-scripts --no-audit --no-fund
-node --disable-warning=ExperimentalWarning --test test/*.test.ts
+tests=(test/*.test.ts)
+# On a many-core Mac the default fans out alongside unit and native. Bound
+# file workers to reduce contention during the immediate signal-cleanup probes.
+if [[ $(uname -s) == Darwin ]]; then
+  tests=(--test-concurrency=3 "${tests[@]}")
+fi
+node --disable-warning=ExperimentalWarning --test "${tests[@]}"
 
 # Exercise the actual documented wrapper and arguments outside the skill tree.
 if [[ -n "${TLA2TOOLS:-}" && -n "${LEAN_SYSROOT:-}" ]]; then

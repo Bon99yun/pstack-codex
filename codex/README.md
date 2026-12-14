@@ -382,7 +382,33 @@ uv run --no-project --script codex/test_sync.py -v
 
 ### 자동 검토와 CI
 
-[회귀 워크플로](../.github/workflows/pstack-codex.yml)는 개인 포크 `pstack-codex` 브랜치의 push에서만 자동 실행됩니다. GitHub의 수동 실행은 워크플로가 기본 브랜치에 있어야 노출되므로 이 포크에서는 `python3 codex/sync.py --output "$review/source"`로 직접 실행할 수 있습니다. Linux와 macOS에서 각각 원본을 조회하고 소스별 diff, 플러그인 diff, 고정본 후보와 보고서를 14일간 artifact로 남깁니다. 원본 변화는 자동 커밋·병합·게시하지 않습니다.
+저장소 루트에서 검토한 변경을 커밋한 뒤 [ci.sh](ci.sh)를 실행하세요. [로컬 실행기](local_ci.py)는 개인 포크의 실제 `pstack-codex` 끝과 현재 `HEAD`를 비교합니다. 여러 커밋을 한 번에 보낼 때도 삭제와 이동 전후의 경로를 포함해 가장 강한 검사를 선택합니다.
+
+| 변경 | 로컬 Mac | [GitHub Actions](../.github/workflows/pstack-codex.yml) |
+|---|---|---|
+| 루트·codex·pstack README, 안내용 docs 문서만 | `docs` 공백, Markdown 제목·코드 블록과 저장소 내부 링크 경로 | 생략 |
+| 스킬 본문·역할·예제, 안내 생성, 작업 그래프·사용량 계산 등 | `feature` 문서 검사와 unit·native | 생략 |
+| 설치·갱신, 파일·Git·프로세스·샌드박스, 런타임·도구 스크립트, 관련 의존성 또는 CI | `full` 위 검사와 원본 비교·tools | Ubuntu에서 unit·native·tools |
+| 정식 배포 후보 | 직접 `full` 실행 | 버전 태그 push로 Ubuntu 전체 검사 |
+
+```sh
+bash codex/ci.sh plan          # 실제 푸시 범위와 검사 단계만 확인
+bash codex/ci.sh auto          # 판정하고 검사, 푸시하지 않음
+bash codex/ci.sh push          # 판정·검사 후 통과한 SHA만 개인 포크 pstack-codex로 푸시
+bash codex/ci.sh full          # 변경 경로와 관계없이 Mac 전체 검사
+```
+
+`personal-pstack`의 조회·푸시 URL은 모두 `https://github.com/Bon99yun/pstack-codex.git`이어야 합니다. 원격이 앞서 있거나 이력이 부족하면 먼저 fetch하고 범위를 검토하세요. 로컬에서만 범위를 지정하려면 `bash codex/ci.sh plan --base HEAD~2`처럼 `plan` 또는 `auto`에 기준 커밋을 줍니다. 검사는 깨끗한 작업 트리에서 커밋된 파일만 대상으로 합니다. 푸시 도중 원격이 달라지면 다시 검사하세요.
+
+문서에는 Git과 Python 3.9+만 필요합니다. 나머지 단계에는 Homebrew 경로의 uv, Codex CLI 0.177.4, Node 26.13.1과 npm, Bun 1.4.5, 설치된 Python 3.13과 Rust 도구 모음이 필요합니다. 전체 검사에는 zstd와 Java도 준비하세요. macOS의 사용자 전용 임시 폴더에 로컬 복사본과 [Python 의존성](requirements-ci.txt)을 준비하고 종료 시 지웁니다. 각 검사에 새 HOME과 CODEX_HOME을 쓰며 실모델을 호출하지 않습니다. 도구와 공개 원본 조회에는 네트워크가 필요합니다.
+
+**선택적 로컬 훅.** 이 Mac의 신뢰하는 `pstack-codex` 작업 트리에서만 `bash codex/ci.sh install-hook`을 실행하세요. 기존 훅이나 사용자 지정 훅 경로가 있으면 설치하지 말고 명시적인 `push` 명령을 사용하세요. [pre-push](pre-push)는 이 작업 트리·브랜치·개인 포크의 대상 브랜치와 아래 버전 태그에만 적용됩니다. 일반 `git push` 전에 `auto`가 기록한 원격 기준과 검사 SHA를 대조합니다. 태그는 로컬 HEAD와 같은 커밋의 `full` 통과 기록이 필요합니다. 훅 자체는 저장소 코드를 실행하지 않습니다. 다른 작업 트리에서는 직접 `push`를 실행하세요. 설치본이 그대로라면 `bash codex/ci.sh remove-hook`으로 제거합니다. 훅 변경 시 기존 버전에서 먼저 제거하고 검토 후 다시 설치하세요.
+
+**배포 순서.** `bash codex/ci.sh full`을 통과한 커밋을 먼저 개인 포크의 `pstack-codex`에 푸시하세요. 그 커밋에 `pstack-codex-v1.2.3` 또는 `pstack-codex-v0.15.51-codex.10` 형식으로 버전 태그 하나만 만들어 푸시하고, 해당 SHA의 Ubuntu 세 작업이 모두 통과한 뒤 배포하세요. 워크플로는 태그 커밋이 구현 브랜치 이력에 있는지 확인합니다. 검사 명령은 태그나 릴리스를 만들지 않습니다.
+
+[push 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)는 기본 브랜치 `main`에 Codex 워크플로가 없어도 동작하고, [경로 필터](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons)는 태그에 적용되지 않습니다. 큰 diff는 GitHub의 비교 한도 때문에 자동 판정이 달라질 수 있습니다. OS 의존성이 생긴 파일은 워크플로의 `paths`와 [경로 테스트](test_ci.py)를 함께 갱신하세요. Ubuntu를 직접 요청할 때는 기본 브랜치의 버튼 대신 이미 등록된 워크플로 ID로 `gh workflow run 453643715 --repo Bon99yun/pstack-codex --ref pstack-codex`를 사용하고 해당 SHA의 실행을 확인하세요. 개인 Mac은 GitHub 러너로 등록하지 않습니다.
+
+Ubuntu의 unit 작업은 공식 원본과 미러를 조회하고 소스별 diff, 플러그인 diff, 고정본 후보와 보고서를 14일간 artifact로 남깁니다. 로컬에서 검토 파일을 보관하려면 별도로 `python3 codex/sync.py --output "$review/source"`를 실행하세요. 원본 변화는 자동 커밋·병합·게시하지 않습니다.
 
 | 상태 | 종료 코드 | 확인할 사항 |
 |---|---|---|
@@ -391,7 +417,7 @@ uv run --no-project --script codex/test_sync.py -v
 | conflict | 1 | 충돌 목록과 남아 있는 diff 확인 |
 | failed | 2 | 조회·데이터 검증 오류, 출력 경로 확인 |
 
-CI에서는 실모델을 사용하지 않습니다. Linux와 macOS에서 각각 [ci.sh](ci.sh)의 `unit`, `native`, `tools`를 독립된 필수 작업으로 실행합니다. 한 작업이 실패해도 다른 작업의 결과를 확인할 수 있습니다. 각 작업은 새 HOME과 CODEX_HOME을 만듭니다. unit은 원본 조회와 검토 파일 보관, Python 회귀 및 실제 샌드박스 검사를 담당합니다. native는 신규 설치와 .7 갱신을 구분해 검사합니다. tools는 원본 테스트 의존성과 해시 고정 TLC·Lean을 임시 위치에 받습니다. 변환기, 고정본 또는 검증 사례를 바꿨다면 `python3 codex/port.py`로 설치본의 `scripts/update-inputs.json`도 재생성하세요.
+unit은 경로 판정, Python 회귀 및 실제 샌드박스 검사를 담당합니다. native는 신규 설치와 .7 갱신을 구분해 검사합니다. tools는 원본 테스트 의존성과 해시 고정 TLC·Lean을 임시 위치에 받습니다. 한 작업이 실패해도 다른 작업의 결과를 확인할 수 있습니다. 변환기, 고정본 또는 검증 사례를 바꿨다면 `python3 codex/port.py`로 설치본의 `scripts/update-inputs.json`도 재생성하세요.
 
 ## 실모델 품질 평가
 

@@ -1,6 +1,35 @@
 #!/usr/bin/env bash
 # Re-enter with a fresh environment, including for local reproductions.
 set -euo pipefail
+case "${1:-}" in
+  auto|plan|full|push|install-hook|remove-hook)
+    exec python3 -I codex/local_ci.py "$@"
+    ;;
+  local)
+    # local_ci.py supplies the isolated checkout, toolchain and profile.
+    [[ $# == 2 && $CI == true && ( $2 == feature || $2 == full ) ]]
+    suites=(unit native)
+    failed=0
+    if [[ $2 == full ]]; then
+      suites+=(tools)
+      python -B codex/pstack/scripts/pstack_codex.py update --checkout . --output "$HOME/review" || failed=1
+    fi
+    jobs=()
+    for suite in "${suites[@]}"; do
+      bash "$0" "$suite" &
+      jobs+=("$!")
+    done
+    for i in "${!jobs[@]}"; do
+      if wait "${jobs[$i]}"; then
+        echo "Mac ${suites[$i]} passed"
+      else
+        echo "Mac ${suites[$i]} failed" >&2
+        failed=1
+      fi
+    done
+    exit "$failed"
+    ;;
+esac
 if [[ $# == 1 ]]; then
   root=$(mktemp -d)
   trap 'rm -rf -- "$root"' EXIT
@@ -17,10 +46,10 @@ bun --version
 cargo --version
 case "$1" in
   unit)
-    ruff check codex
+    ruff check --no-cache codex
     python codex/port.py --check
     failed=0
-    for suite in close_agent live sync runners migration workflow; do
+    for suite in ci close_agent live sync runners migration workflow; do
       if ! python "codex/test_$suite.py" -v; then
         echo "::error::test_$suite failed"
         failed=1
