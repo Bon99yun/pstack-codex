@@ -13,7 +13,7 @@ RULE = """Work directly and sequentially by default. Never delegate unless the u
 
 # These host-specific workflows are maintained in the plugin itself.
 NATIVE = {
-    "CODEX.md", ".codex-plugin/plugin.json",
+    "CODEX.md", ".codex-plugin/plugin.json", "scripts/pstack_codex.py",
     "skills/poteto-mode/worker.md", "skills/poteto-mode/scripts/worktree-audit.sh",
     "skills/poteto-mode/scripts/watch-pr/watch-pr", "skills/poteto-mode/scripts/watch-pr/start.ts",
     "skills/no-comments/references/comment-sicko.md",
