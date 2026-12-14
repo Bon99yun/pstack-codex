@@ -55,8 +55,14 @@ class Import(unittest.TestCase):
         return self.w.call("migrate", self.w.plan, code=code)
 
     def test_cancelled_writer_and_success(self):
+        self.cancelled_writer(7)
+
+    def test_v8_cancelled_writer(self):
+        self.cancelled_writer(8)
+
+    def cancelled_writer(self, version):
         w = self.w
-        self.old()
+        self.old(version)
         w.define(workflow.task("done"), workflow.task("writer", "write-hang", "left.txt"), workflow.task("next"))
         proc = w.background("--allow-write")
         child = w.wait_event("child")
@@ -66,9 +72,14 @@ class Import(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         w.gone(child["child"])
         self.upgrade()
-        self.assertIn("migrate", w.execute("--allow-write", action="resume", code=2))
-        self.assertTrue(self.migrate()["migrated"])
-        self.assertEqual(self.backup.read_bytes(), self.raw)
+        if version == 7:
+            self.assertIn("migrate", w.execute("--allow-write", action="resume", code=2))
+            self.assertTrue(self.migrate()["migrated"])
+            self.assertEqual(self.backup.read_bytes(), self.raw)
+        else:
+            self.assertFalse(self.migrate()["migrated"])
+            self.assertEqual(self.raw, self.path.read_bytes())
+            self.assertFalse(self.backup.exists())
         self.assertFalse(self.migrate()["migrated"])
         self.assertEqual(w.call("status", "test", code=1)["counts"],
                          {"succeeded": 1, "cancelled": 1, "pending": 1})
@@ -93,6 +104,28 @@ class Import(unittest.TestCase):
         self.migrate()
         self.assertEqual(w.execute(action="resume", code=1)["counts"], {"interrupted": 1, "succeeded": 1})
         self.assertEqual(len(w.events("start")), 2)
+
+    def test_v7_sigkill_writer(self):
+        self.kill_writer(7)
+
+    def test_v8_sigkill(self):
+        self.kill_writer(8)
+
+    def kill_writer(self, version):
+        self.old(version)
+        w = self.w
+        w.define(workflow.task("lost", "write-hang", "left.txt"), workflow.task("next"))
+        proc = w.background("--allow-write")
+        child = w.wait_event("child")
+        proc.kill()
+        proc.communicate(timeout=10)
+        w.gone(child["child"])
+        self.upgrade()
+        self.assertEqual(self.migrate()["migrated"], version == 7)
+        report = w.execute("--allow-write", "--retry-interrupted", action="resume", code=1)
+        self.assertEqual(report["counts"], {"interrupted": 1, "succeeded": 1})
+        self.assertEqual((w.root / "left.txt").read_text(), "original\n")
+        self.assertEqual([e["task"] for e in w.events("start")], ["lost", "next"])
 
     def test_repair_and_digest(self):
         self.old()
