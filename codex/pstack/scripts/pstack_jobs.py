@@ -89,9 +89,10 @@ def load(root, folder, plan=None):
     require(isinstance(data, dict) and isinstance(data.get("state"), dict)
             and digest(encode(data["state"])) == data.get("sha256"), "damaged checkpoint, preserve run folder")
     state = data["state"]
-    require(state["format"] == 2 and state["version"] == PLUGIN["version"] and state["id"] == folder.name,
+    from pstack_migration import FORMAT2, verify_import
+    require(type(state["format"]) is int and state["format"] == 2
+            and state["version"] in FORMAT2 and state["id"] == folder.name,
             "wrong checkpoint format, version or run id. For supported old runs use migrate PLAN")
-    from pstack_migration import verify_import
     verify_import(folder, state)
     current = identity(root)
     require(all(state["owner"][k] == current[k] for k in ("root", "git_dir", "inode", "uid")),
@@ -100,7 +101,7 @@ def load(root, folder, plan=None):
         require(identifier(name) == row["id"], "invalid checkpoint task")
     if plan is not None:
         expected = new_state(current, plan)
-        require(all(state[k] == expected[k] for k in ("owner", "version", "plan_sha256", "budget", "integration", "max_parallel"))
+        require(all(state[k] == expected[k] for k in ("owner", "plan_sha256", "budget", "integration", "max_parallel"))
                 and state["tasks"].keys() == expected["tasks"].keys(),
                 "version, revision, branch or plan differs, review the original run")
         require(not state.get("unreaped"), "reconcile unconfirmed processes manually")

@@ -21,6 +21,8 @@ from pstack_integration import checked_patch, fingerprint, writers
 from pstack_usage import observe
 
 LEGACY = tuple(f"0.15.51-codex.{n}" for n in range(4, 8))
+# Format 2 is unchanged in .9. Preserve the actual producer even on a resumed .8 run.
+FORMAT2 = {"0.15.51-codex.8", "0.15.51-codex.9"}
 BACKUP = "checkpoint.v1.json"
 SEAL = "migration.json"
 TERMINAL = {"succeeded": "PASS", "issues": "ISSUES", "blocked": "BLOCKED"}
@@ -187,7 +189,7 @@ def migrate(root, folder, plan):
         require(data.keys() == {"state", "sha256"} and digest(encode(state)) == data["sha256"]
                 and type(state["format"]) is int and state["id"] == folder.name, "damaged checkpoint")
         if state["format"] == 2:
-            require(state.get("migration") and state["version"] == PLUGIN["version"]
+            require(state["version"] in FORMAT2
                     and state["owner"] == identity(root) and state["plan_sha256"] == digest(encode(plan)),
                     "not a matching migrated run")
             verify_import(folder, state, finish=True)

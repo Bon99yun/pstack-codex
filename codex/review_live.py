@@ -41,10 +41,42 @@ def audit(row, expected):
     return "unresolved"
 
 
+def summary(data):
+    suite = live.cases()
+    attempts = data["attempts"]
+    snapshot = {r["name"]: r for r in attempts}
+    if len(attempts) > live.LIMIT or data["mode"] != "live" or not snapshot.keys() <= suite.keys():
+        raise ValueError("invalid evaluation journal")
+    detailed = []
+    for key, (question, expected) in suite.items():
+        row = snapshot.get(key, {})
+        exact = row.get("status", "not_run")
+        evidence = {"name": key, "goal": question, "rubric": expected, "status": exact,
+                    "attempts": sum(r["name"] == key for r in attempts),
+                    "failed_fields": [i + 1 for i, ok in enumerate(row.get("checks", [])) if not ok]}
+        if exact == "mismatch" and key != live.TEAM:
+            evidence["secondary_audit"] = audit(row, expected)
+        detailed.append(evidence)
+    skills = [r for r in detailed if r["name"] != live.TEAM]
+    return {"mode": "live", "requested_model": data["model"], "calls": len(attempts),
+            "exact": sum(r["status"] == "pass" for r in skills),
+            "equivalent_only": sum(r.get("secondary_audit") == "equivalent" for r in skills),
+            "observed": {k: sum((r.get("usage") or {}).get(k, 0) for r in attempts)
+                         for k in ("input_tokens", "cached_input_tokens", "output_tokens")},
+            "missing_usage": sum(not r.get("usage") for r in attempts),
+            "cases": detailed}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
     cases = live.cases()
-    for record in json.loads(parser.parse_args().report.read_bytes())["attempts"]:
+    parser.add_argument("--summary", action="store_true")
+    args = parser.parse_args()
+    data = json.loads(args.report.read_bytes())
+    if args.summary:
+        print(json.dumps(summary(data), ensure_ascii=False, indent=2))
+        raise SystemExit(0)
+    for record in data["attempts"]:
         if record["status"] == "mismatch":
             print(record["name"], audit(record, cases[record["name"]][1]))

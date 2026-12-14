@@ -139,8 +139,6 @@ def collaboration(items, parent):
     roles = {"ledger": "ledger=33", "audit": "audit=2"}
     bad = False
     for item in items:
-        if item["type"] == "agent_message" and len(collected) == 2:
-            break
         if item["type"] != "collab_tool_call":
             continue
         ids = item["receiver_thread_ids"]
@@ -183,15 +181,20 @@ def evaluate(events, name, expected):
     evidence = {"tools": [i.get("tool") if i.get("tool") in {"spawn_agent", "wait", "close_agent", "send_input"}
                           else "other" for i in tools],
                 "warnings": sum(i["type"] == "error" for i in completed)}
-    if name == TEAM:
+    if name == TEAM and events:
         evidence["trace"] = trace(events)
         evidence["team"] = collaboration(completed, events[0].get("thread_id"))
-    if not events or events[-1]["type"] != "turn.completed" or any(
-            e["type"] in ("error", "turn.failed") for e in events):
+    lifecycle = [e["type"] for e in events if e["type"] in
+                 {"thread.started", "turn.started", "turn.completed", "error", "turn.failed"}]
+    if (lifecycle != ["thread.started", "turn.started", "turn.completed"]
+            or events[-1]["type"] != "turn.completed" or not events[0].get("thread_id")):
         return dict(evidence, status="cli_error")
     evidence["usage"] = {k: v for k, v in events[-1]["usage"].items()
                          if k.endswith("_tokens") and type(v) is int}
-    if tools and (name != TEAM or any(i["type"] != "collab_tool_call" for i in tools)):
+    started = [e["item"] for e in events if e["type"] == "item.started"
+               and e["item"]["type"] not in ("agent_message", "reasoning")]
+    if (tools or started) and (name != TEAM or any(
+            i["type"] != "collab_tool_call" for i in [*tools, *started])):
         return dict(evidence, status="unexpected_tool")
     messages = [i["text"] for i in completed if i["type"] == "agent_message"]
     answer = messages[-1] if messages else ""

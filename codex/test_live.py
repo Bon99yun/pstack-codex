@@ -69,6 +69,17 @@ class Evaluation(unittest.TestCase):
             states["b"]["status"] = state
             self.assertFalse(live.collaboration(items, "p")["verified"])
 
+    def test_fail_closed_transport_and_tool(self):
+        key = "arena"
+        expected = live.cases()[key][1]
+        events = [json.loads(line) for line in response("thread", expected)[1].splitlines()]
+        self.assertEqual(live.evaluate(events, key, expected)["status"], "pass")
+        for broken in [events[1:], events + events, events[:-1], [],
+                       [*events[:-1], {"type": "turn.failed"}, events[-1]]]:
+            self.assertEqual(live.evaluate(broken, key, expected)["status"], "cli_error")
+        events.insert(2, {"type": "item.started", "item": {"type": "command_execution"}})
+        self.assertEqual(live.evaluate(events, key, expected)["status"], "unexpected_tool")
+
     def test_managed_pair(self):
         def reply(prompt, team):
             self.assertFalse(team)
@@ -99,6 +110,19 @@ class Evaluation(unittest.TestCase):
             with patch("sys.argv", ["live.py", "--live", "--output", str(self.folder)]), patch(
                     "argparse.ArgumentParser.error", side_effect=ValueError):
                 live.main()
+
+    def test_partial_summary(self):
+        from review_live import summary
+        data = {"mode": "live", "model": live.MODEL, "attempts": [
+            {"name": "architect", "status": "timeout"}, {"name": "arena", "status": "pass",
+                                                         "usage": {"input_tokens": 10, "output_tokens": 3}}]}
+        result = summary(data)
+        self.assertEqual(result["observed"]["input_tokens"], 10)
+        self.assertEqual(result["missing_usage"], 1)
+        self.assertEqual(result["exact"], 1)
+        self.assertEqual(result["cases"][2]["status"], "not_run")
+        with self.assertRaises(ValueError):
+            summary(dict(data, mode="synthetic"))
 
     def test_resume_reserves_each_once(self):
         self.execute.side_effect = [(1, b"", b"401")]

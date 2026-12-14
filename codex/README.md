@@ -2,7 +2,7 @@
 
 [Lauren Tan의 pstack 0.15.51](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)을 Codex CLI용으로 이식한 비공식 포크입니다. 원본 [MIT 라이선스](pstack/LICENSE)를 유지합니다. 상위 저장소의 `pstack/`은 원본이고, 이 브랜치의 [codex/pstack](pstack/)이 설치되는 플러그인입니다. [마켓플레이스](../.agents/plugins/marketplace.json)에는 이 플러그인만 등록했습니다.
 
-**0.15.51-codex.7**은 Codex CLI에서 `$pstack:스킬이름`으로 호출합니다. [backnotprop 미러](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)는 갱신 때 공통 스킬을 가져오는 입력입니다. 설치할 플러그인은 하나입니다.
+**0.15.51-codex.9**은 Codex CLI에서 `$pstack:스킬이름`으로 호출합니다. [backnotprop 미러](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)는 갱신 때 공통 스킬을 가져오는 입력입니다. 설치할 플러그인은 하나입니다.
 
 | 하고 싶은 일 | 시작 방법 |
 |---|---|
@@ -188,7 +188,7 @@ pstack_codex resume "$examples/inspect.json" --delegate
 - `timeout_seconds`는 작업자 CLI 시도당 1~3600초, 기본 300초입니다. 사전 확인, Git 작업과 종료 확인 시간은 별도입니다. `cancel`은 요청입니다. `status`에서 종료와 잔여 상태를 확인하세요. 중단 시 `turn/interrupt`를 요청하고 실행기와 별개인 감시 프로세스가 해당 CLI 프로세스 그룹과 관측한 자식을 정리합니다. 강제 종료 직전에 독립해 추적되지 않은 프로세스나 외부 요청의 취소는 보장하지 않습니다. 정리를 확인할 수 없으면 수동 점검으로 넘깁니다.
 - 기본 재시도는 0회입니다. `idempotent: true`인 읽기 작업만 `retries`를 최대 2로 정할 수 있습니다. 일시적인 턴 실패·시간 초과만 남은 예산으로 재시도합니다. 기본 재개는 대기 작업만 실행합니다. 중단·취소된 멱등 읽기는 `--retry-interrupted`를 별도로 지정해 남은 예산만 쓸 수 있습니다. 성공, 실패한 쓰기와 중단된 쓰기는 재실행하지 않습니다.
 - 체크포인트와 패치는 `${XDG_STATE_HOME:-$HOME/.local/state}/pstack-codex/<실행 ID>/`에 남습니다. 폴더 0700, 파일 0600으로 저장하고 체크포인트는 원자적으로 교체합니다. 프롬프트나 전체 대화는 저장하지 않지만 결과 요약·근거·패치에 민감한 정보가 들어갈 수 있습니다. 손상이나 권한 오류가 나면 원본을 보존하고 직접 대조하세요. 체크섬은 손상 탐지용입니다. 같은 사용자에 의한 변조까지 인증하지 않습니다.
-- 압축이나 재시작 후에는 정확한 실행 ID로 `status`를 조회합니다. 복구 대상은 작업별 진행 상황·요약·증거·인계와 대기열입니다. 임시 스레드의 대화 전체는 다시 열지 않습니다. 재개에는 같은 버전, 사용자, 프로젝트·브랜치·기준 커밋과 같은 내용의 원래 계획, 현재 권한이 필요합니다. 쓰기 계획에는 다시 `--allow-write`를 명시합니다. 실패·중단된 작업의 `worktree`를 찾아 미반영 결과를 검토하세요. 계획, 체크포인트나 폴더를 임의로 바꿔 재시도하지 마세요.
+- 압축이나 재시작 후에는 정확한 실행 ID로 `status`를 조회합니다. 복구 대상은 작업별 진행 상황·요약·증거·인계와 대기열입니다. 임시 스레드의 대화 전체는 다시 열지 않습니다. 재개에는 호환 형식과 같은 사용자, 프로젝트·브랜치·기준 커밋과 같은 내용의 원래 계획, 현재 권한이 필요합니다. 쓰기 계획에는 다시 `--allow-write`를 명시합니다. 실패·중단된 작업의 `worktree`를 찾아 미반영 결과를 검토하세요. 계획, 체크포인트나 폴더를 임의로 바꿔 재시도하지 마세요.
 - 읽기는 현재 프로젝트를 봅니다. 쓰기는 커밋된 HEAD에서 시작하므로 사용자의 미커밋 변경을 복사하지 않습니다. `apply`는 보관한 패치와 현재 worktree를 대조하고 대상의 스테이징·미커밋·미추적·무시 파일과 충돌하면 멈춥니다. 통과하면 작업 파일에만 패치를 적용합니다. 자동 커밋·병합·푸시는 없습니다. 반영 도중 중단되면 `applying` 상태와 저장된 패치, 양쪽 파일을 먼저 대조합니다.
 - `cleanup`은 소유권과 기준 커밋을 다시 확인합니다. 깨끗한 worktree 또는 반영본과 원본 패치가 모두 일치하는 worktree만 처리합니다. 후자는 해당 패치만 격리 폴더에서 역적용한 뒤 강제 옵션 없이 제거합니다. 잠금, 추가 편집, 충돌, 실패한 쓰기가 있으면 그대로 둡니다. 기록과 패치는 정리 후에도 남습니다.
 
@@ -234,9 +234,38 @@ pstack_codex cleanup pair-demo cases --confirm
 ### 테스트와 수정 권한
 
 - `integration.test`는 `tests/` 바로 아래의 일반 파일 한 개를 지정합니다. 이름은 `test_`와 영숫자·밑줄 1~80자, `.py`로 구성합니다. 임의 명령, 셸, 옵션은 받지 않습니다. [Codex sandbox](https://developers.openai.com/codex/cli/reference/)에서 `:read-only`로 고정한 Python `-I -B` unittest 실행기를 사용합니다. 임시 HOME·CODEX_HOME과 최소 환경, 표준 입력 차단, 최대 120초 또는 더 짧은 계획 제한을 적용합니다. 출력은 저장하지 않습니다. 테스트 완료 신호와 종료 코드가 일치해야 통과 또는 수정 대상으로 판정합니다. 모듈 없음, 검사 0개, 전부 건너뜀, 조기 종료, 샌드박스 실패, 시간 초과는 두 판정 모두 받지 못합니다. 샌드박스는 읽기 가능한 자료를 숨겨 주지 않습니다. 테스트 모듈과 가져오는 코드 전체를 신뢰할 수 있어야 합니다.
-- `integration.repair`에 `{"writer":"library","on":"review","limit":1}`처럼 한 작성자와 통합 검토 ID를 연결하세요. 검토의 `ISSUES`만 수정 대상으로 삼습니다. `on`을 `@test`로 설정하면 승인된 unittest 실패가 대상입니다. `BLOCKED`, 프로토콜 오류, 충돌이나 중단은 자동 수정하지 않습니다. `--allow-repair`가 없으면 멈춥니다. 허가한 호출당 계획 내 잔여 횟수만 쓸 수 있고 재개를 포함해 총 1~2회로 제한됩니다.
+- `integration.repair`에 `{"writer":"library","on":"review","limit":1}`처럼 한 작성자와 통합 검토 ID를 연결하세요. 검토의 `ISSUES`만 수정 대상으로 삼습니다. `on`을 `@test`로 설정하면 승인된 지정 테스트의 확인된 실패가 대상입니다. `BLOCKED`, 프로토콜 오류, 충돌이나 중단은 자동 수정하지 않습니다. `--allow-repair`가 없으면 멈춥니다. 허가한 호출당 계획 내 잔여 횟수만 쓸 수 있고 재개를 포함해 총 1~2회로 제한됩니다.
 - 수정은 기존 소유 경로와 검증된 작성자 worktree에서만 진행합니다. 이전 통합 결과를 먼저 무효화하고, 새 패치로 처음부터 합쳐 검증합니다. 실행 중인 쓰기는 중단 후 자동 재생하지 않습니다. `cancel`로 중단하고 `status`에서 보존된 폴더와 상태를 확인하세요. 실패한 병합·테스트 흔적은 수동 점검 전까지 남깁니다.
 - 기본 통합 반영은 원래 프로젝트가 HEAD와 완전히 같아야 합니다. 스테이징·추적 변경, 미추적·무시 파일도 확인합니다. 적용 직전 파일·기준·패치·검토 대상이 달라지거나 검증이 누락되면 차단합니다. 작업별 반영으로 우회할 수 없습니다. 반영을 끝낸 뒤에만 작성자 폴더와 이전 통합 폴더를 정리하세요.
+
+### 다중 언어 검사
+
+계획의 `integration.test` 값으로 아래 형식 중 하나를 선택하세요. 대상은 모두 `tests/` 바로 아래 파일 한 개입니다. 영문 소문자로 시작하는 영문 소문자·숫자·밑줄 1~64자의 이름에 표의 확장자를 붙입니다. Python은 위의 기존 규칙을 따릅니다.
+
+| 값 | 준비 조건 | 완료 근거 |
+|---|---|---|
+| `"test_pair.py"` | Python 표준 unittest | 실행기 신호와 종료 코드 |
+| `{"runner":"npm","file":"calc.test.mjs"}` | Node 26, npm, 루트 package.json, 평면 node:test | TAP 계획·수·완료 행과 종료 코드 |
+| `{"runner":"bun","file":"calc.test.js"}` | Bun 1.4.5, 루트 package.json, .test.ts도 지원 | 대상 파일의 JUnit 결과와 종료 코드 |
+| `{"runner":"cargo","file":"calc.rs"}` | 같은 도구 모음의 cargo와 rustc 실파일, 단일 패키지 Cargo.toml과 Cargo.lock | libtest 시작·개별 결과·최종 합계와 종료 코드 |
+
+예를 들어 `"integration":{"test":{"runner":"npm","file":"calc.test.mjs"},"repair":{"writer":"library","on":"@test","limit":1}}`로 지정합니다. 먼저 변경분을 검토하고 해당 묶음의 `--trust-test DIGEST`만 승인하세요. 실제 실패 후 수정에는 `--allow-repair`, 수정한 묶음의 재검사에는 새 digest, 최종 반영에는 `--confirm --digest DIGEST`가 필요합니다.
+
+새 실행기는 외부 패키지가 필요 없는 프로젝트를 지원합니다. 설치와 다운로드는 하지 않습니다. Node·npm·Bun과 Rust는 미리 준비한 도구를 PATH에서 찾습니다. rustup을 쓰면 `export PATH="$(dirname "$(rustup which rustc)"):$PATH"`로 실파일을 선택하세요. Python 이외의 소스 사본은 파일 4,096개와 64 MiB 이내로 제한합니다. 심볼릭 링크, .env, 로컬 런타임 설정, node_modules, build.rs, target 등은 거부합니다. npm은 원본 scripts를 제거하고 고정 테스트로 바꾸며 Bun은 자동 설치를 끄고 Cargo는 frozen·offline으로 실행합니다. 네트워크를 차단하고 입력 사본은 읽기 전용으로, 출력은 임시 작업 폴더에만 허용합니다. 코드 자체는 신뢰해야 합니다. 테스트 코드가 고의로 보고서를 위조하는 경우까지 인증하지는 않습니다.
+
+### 체크포인트 복구
+
+`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`의 형식 2는 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
+
+```sh
+pstack_codex migrate "$plan"
+pstack_codex status "$run_id"
+pstack_codex resume "$plan" --delegate
+```
+
+- `migrate`는 저장소와 실행 폴더를 잠그고 원본 체크섬, 소유권·권한, 계획과 범위, 시도·사용량, 결과·패치와 반영 상태를 검증합니다. `.4`는 원래 계획의 해시를 먼저 확인하고 의존성·예산·수정 이력을 빈 값으로 변환합니다. 당시 수집하지 않았던 토큰은 미상으로 남습니다. `.5`~`.7`은 기존 작업 그래프와 예산을 보존합니다. 더 오래된 버전, 알 수 없는 형식, 확인되지 않은 프로세스와 불일치는 거부합니다.
+- 실행 폴더에 원본 `checkpoint.v1.json`을 별도 생성하고 `checkpoint.json`을 원자적으로 교체한 뒤 `migration.json`을 남깁니다. 오류나 중단 시 세 파일을 보존하고 같은 계획으로 `migrate`를 다시 실행하세요. 다른 백업을 덮어쓰거나 이전 실행을 재생하지 않습니다. 체크섬은 같은 사용자 권한으로 모든 증거를 바꾸는 공격을 막는 서명이 아닙니다.
+- 변환은 모델이나 테스트를 시작하지 않습니다. 완료·취소 작업과 이미 반영한 변경을 중복 실행하지 않습니다. 재개 때 쓰기·수정은 필요에 따라 다시 허용해야 합니다. 예산과 기존 한도가 허용할 때만 `--retry-interrupted`로 멱등 읽기를 재시도할 수 있습니다. 반영 전 구판의 통과 기록은 보존하고 지정 테스트는 새 승인을 요구합니다. 중단된 쓰기·통합·반영은 저장된 폴더와 실제 변경을 대조하세요.
 
 ### 역할 파일을 유지한 채 통합 반영하기
 
@@ -304,7 +333,16 @@ pstack_codex --exec --trace \
 
 ## 업데이트 및 제거
 
-실행 중인 작업을 먼저 마치고 잔여 결과를 점검하세요. 버전이 다른 체크포인트는 재개할 수 없습니다. Git 마켓플레이스는 다음과 같이 갱신합니다. 로컬 복제본이라면 첫 줄 대신 복제본에서 `git pull --ff-only origin pstack-codex`를 실행하세요.
+실행 중인 작업을 먼저 마치고 잔여 결과를 점검하세요. 구판 체크포인트를 이어갈 때는 아래 호환 범위와 변환 절차를 확인하세요. 설치본에서 원본 확인과 후보 생성까지 함께 하려면 설치본과 같은 버전의 검토한 복제본을 준비하세요. `--checkout`에는 `codex/`와 `pstack/`이 있는 복제본 루트를 지정합니다. `--output`은 저장소 밖에 아직 없는 경로입니다.
+
+```sh
+review=$(mktemp -d)
+pstack_codex update --checkout "$fork" --output "$review/source" --refresh-marketplace
+```
+
+이 명령은 아래 첫 줄을 대체합니다. 설치본에 기록한 해시와 일치하는 변환기만 임시 폴더에 복사해 사용합니다. `--refresh-marketplace`를 생략하면 원본 조회와 후보 생성까지만 합니다. `--offline`은 네트워크 없이 고정본을 재현하며 마켓 갱신과 동시에 쓸 수 없습니다. 충돌이나 조회 실패 시 갱신을 중단합니다. 후보는 마켓에 등록하거나 설치하지 않습니다. 마켓 갱신 뒤에는 아래 제거·재설치 절차를 이어가세요.
+
+원본 확인 기능을 설치하기 전이라면 Git 마켓플레이스를 다음과 같이 갱신합니다. 로컬 복제본이라면 첫 줄 대신 복제본에서 `git pull --ff-only origin pstack-codex`를 실행하세요.
 
 ```sh
 codex plugin marketplace upgrade pstack-codex
@@ -333,12 +371,41 @@ python3 codex/sync.py
 python3 codex/sync.py --official 0a7e681e52d45436846fd182ca728e7d5b5f7435 \
   --upstream 68ba1e138bb080c90dfc3b6dd2805e80ea559bdf \
   --mirror dc4938dcef15a2b1417cc5457a2e3a5b1bdade37
-python3 codex/test_sync.py -v
+uv run --no-project --script codex/test_sync.py -v
 ```
 
 먼저 고정본을 재현하고, 공개 저장소 조회가 허용되면 두 번째 명령으로 세 브랜치를 비교하세요. 마지막 조회 예시는 고정 리비전을 지정합니다. 임시 bare 저장소에서 Git 객체만 읽으며 외부 코드나 설치 지시를 실행하지 않습니다. 출력 경로의 `report.json`, 출처별 diff, `plugin.diff`, 후보 `sources.json`과 `candidate/`를 검토하세요. 같은 파일의 독립 변경, 삭제, 라이선스 변경, 전용 파일 변경, 변환 실패 등은 충돌로 남기고 종료 코드 1을 반환합니다. 링크, 서브모듈, 위험한 경로는 거부합니다. 버전이 같아도 내용과 트리를 비교합니다. 스킬 외 문서·자산은 트리 변화만 보고합니다.
 
 후보는 검토용입니다. 새 파일, 스크립트, 모델·권한 요구, 라이선스와 누락된 변환을 직접 검토하기 전에는 실행하거나 설치하지 마세요. 채택을 결정하면 검토한 고정본과 변환 규칙, 행동 검사 목록, 출처와 플러그인 버전을 함께 갱신한 뒤 아래 검증을 다시 수행하세요. 이 도구는 병합·설치·게시·예약을 하지 않습니다.
+
+### 자동 검토와 CI
+
+[회귀 워크플로](../.github/workflows/pstack-codex.yml)는 개인 포크 `pstack-codex` 브랜치의 push에서만 자동 실행됩니다. GitHub의 수동 실행은 워크플로가 기본 브랜치에 있어야 노출되므로 이 포크에서는 `python3 codex/sync.py --output "$review/source"`로 직접 실행할 수 있습니다. Linux와 macOS에서 각각 원본을 조회하고 소스별 diff, 플러그인 diff, 고정본 후보와 보고서를 14일간 artifact로 남깁니다. 원본 변화는 자동 커밋·병합·게시하지 않습니다.
+
+| 상태 | 종료 코드 | 확인할 사항 |
+|---|---|---|
+| unchanged | 0 | 리비전, 트리, 파일과 변환 결과 유지 |
+| changed | 0 | 새 리비전이나 변경 파일, `review` 항목 대조 |
+| conflict | 1 | 충돌 목록과 남아 있는 diff 확인 |
+| failed | 2 | 조회·데이터 검증 오류, 출력 경로 확인 |
+
+CI에서는 실모델을 사용하지 않습니다. [ci.sh](ci.sh)의 `unit`, `native`, `tools`는 각각 새 HOME과 CODEX_HOME을 만듭니다. 준비된 의존성과 실제 CLI를 사용하며 tools는 원본 테스트 의존성과 해시 고정 TLC·Lean을 임시 위치에 받습니다. 변환기, 고정본 또는 검증 사례를 바꿨다면 `python3 codex/port.py`로 설치본의 `scripts/update-inputs.json`도 재생성하세요.
+
+## 실모델 품질 평가
+
+[개별 과제](fixtures/live.tsv)의 두 번째 열과 해당 SKILL.md를 [비대화형 CLI](https://learn.chatgpt.com/docs/non-interactive-mode)에 제공합니다. 정답 열은 로컬 판정에서만 씁니다. 각 과제는 결정·계산·경로·수정식·편집 문장 중 여러 결과를 JSON 배열로 요구합니다. [합성 검증](test_live.py)은 각 필드의 변조, 답 반복, 잘못된 도구·자식 연결, 중단과 재개를 따로 검사합니다. 실제 스킬 로딩은 합성 응답을 쓰는 `verify.py`에서 검사합니다. 이 평가의 선택형 사례는 완성된 앱이나 장문 결과물의 품질을 증명하지 않습니다.
+
+이미 로그인된 Codex CLI 0.177.4에서 모델 사용을 허가한 경우에만 실행하세요. 비용과 계정 한도가 적용됩니다. 별도 인증 정보를 스크립트에 주지 마세요.
+
+```sh
+report=$(mktemp -d)
+python3 codex/live.py --live --output "$report"
+python3 codex/review_live.py "$report/live.json" --summary
+```
+
+- gpt-6.2-sol low로 스킬별 1회와 네이티브 두 자식 협업 1회를 순차 평가합니다. 같은 출력 폴더로 재개하며 호출 전 예약해 결과가 불확실한 요청을 자동 반복하지 않습니다. 개별 90초, 네이티브 협업 180초, 기본 평가에서 부모 요청 최대 63회입니다. `--retry-transport`는 전송·시간 오류, `--diagnose-team`은 자식 증거 누락에만 별도로 사용합니다. 기본 실행에서 정확히 일치하지 않은 항목은 실패로 남습니다. `review_live.py`는 제한된 단위·레이블 변형의 해시를 대조하며 원 점수를 바꾸지 않습니다.
+- `--ignore-user-config --ignore-rules --ephemeral`과 읽기 전용 임시 프로젝트를 사용합니다. 셸·검색·앱·플러그인·훅을 비활성화하며 실행할 때 CLI가 기존 로그인을 직접 사용합니다. 모델 서비스 통신과 도구 네트워크 권한은 구분됩니다. 원시 출력 대신 요청·응답 해시, 판정 필드, 도구 종류와 사용량을 기록합니다. 제공된 토큰 통계의 범위는 CLI에 따라 다르며 청구액은 계산하지 않습니다.
+- 네이티브 `spawn_agent`와 `wait`의 서로 다른 자식 ID, 역할, 완료 메시지, 부모 통합을 확인합니다. CLI가 자식별 상태를 생략하면 미검증으로 기록합니다. 승인된 별도 관리 평가가 필요할 때만 `python3 codex/live.py --live --managed-pair --output "$report"`를 사용하세요. 별도 프로세스 두 개에 explorer와 verifier를 맡기고 양쪽 결과가 통과하면 통합 모델을 한 번 호출합니다. `managed.json`은 네이티브 협업과 별개입니다.
 
 ## 유지보수와 검증
 
@@ -348,7 +415,10 @@ python3 codex/test_sync.py -v
 python3 codex/port.py --check
 python3 codex/port.py --output "$(mktemp -d)"
 python3 codex/test_close_agent.py
-python3 codex/test_sync.py -v
+python3 codex/test_live.py -v
+uv run --no-project --script codex/test_migration.py -v
+uv run --no-project --script codex/test_runners.py -v
+uv run --no-project --script codex/test_sync.py -v
 uv run --no-project --script codex/test_workflow.py -v
 python3 codex/verify.py
 uv run --no-project --script codex/test_native.py
@@ -361,7 +431,7 @@ uv run --no-project --script codex/test_native.py --source Bon99yun/pstack-codex
 
 - `test_close_agent.py`는 종료 조건, 소유권·실행 중 거부, 이벤트 누락과 도구 등록을 검사합니다. `test_workflow.py`는 가짜 CLI와 실제 Git으로 충돌, 중단, 강제 종료, 권한, 재개, 재시도 및 불량 응답을 재현합니다.
 - `verify.py`는 설치된 파일, app-server의 `plugin/list`와 `skills/list`, 명시 호출·순차 대체, 스크립트와 제거를 확인합니다. `test_native.py`는 역할 등록·사용·해제, 병렬 실행과 복구, 링크 경로 거부, 실제 CLI 패치 도구를 통한 한글 파일 쓰기·반영·정리를 확인합니다.
-- [60개별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 60개 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 일반 요청과 없는 이름에서 주입이 없는지, 합성 오류가 전달되는지 검사합니다. `--upgrade`는 로컬 Git의 기존 .6 커밋에서 시작해 같은 임시 마켓플레이스를 갱신하고 다시 설치합니다.
+- [60개별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 60개 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 일반 요청과 없는 이름에서 주입이 없는지, 합성 오류가 전달되는지 검사합니다. `--upgrade`는 로컬 Git의 기존 .7 커밋에서 시작해 같은 임시 마켓플레이스를 갱신하고 다시 설치합니다.
 - 두 통합 테스트는 별도 임시 HOME·CODEX_HOME과 테스트용 설정을 만들고, 실제 CLI의 모델 요청에는 로컬 서버가 합성 응답을 보냅니다. 사용자 설정·인증 파일 경로를 받거나 복사하지 않습니다. 실모델의 응답 품질이나 계정별 모델 권한은 검증하지 않습니다.
 
 원본 도구 테스트는 네트워크와 Bun, Node, npm을 사용할 수 있을 때 `bash codex/test-tools.sh`로 실행합니다. 외부 테스트 의존성을 임시 디렉터리에 설치합니다. 실제 TLC와 Lean 검사는 각각 `TLA2TOOLS`와 `LEAN_SYSROOT`가 없으면 건너뜁니다.

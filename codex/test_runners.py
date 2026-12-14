@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["jsonschema==4.25.1", "psutil==7.1.3", "tomli==2.2.1; python_version < '3.11'"]
+# ///
 """Actual offline runtimes and actual Codex sandbox. No model requests."""
 import asyncio
 import json

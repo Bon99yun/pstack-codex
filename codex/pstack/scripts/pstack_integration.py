@@ -192,12 +192,24 @@ async def run_test(exe, tree, module, lock, timeout):
         try:
             # The guard propagates the exit status. Also require proof that unittest
             # actually ran: an early exit from a module or sandbox is not a verdict.
-            output, _ = await asyncio.wait_for(proc.communicate(), min(timeout, 120))
-            code = proc.returncode
+            async def collect_verdict():
+                output = bytearray()
+                while block := await proc.stdout.read(65536):
+                    require(len(output) + len(block) <= 4_000_000, "runner failed: oversized report")
+                    output.extend(block)
+                return bytes(output), await proc.wait()
+
+            output, code = await asyncio.wait_for(collect_verdict(), min(timeout, 120))
         finally:
             os.close(write)
             try:
-                if await asyncio.wait_for(proc.wait(), 6) == 1:
+                # A full output pipe can otherwise block wait() during cleanup.
+                async def drain():
+                    while await proc.stdout.read(65536):
+                        pass
+                    return await proc.wait()
+
+                if await asyncio.wait_for(drain(), 6) == 1:
                     raise Unreaped("test process cleanup unconfirmed")
             except asyncio.exceptions.TimeoutError:
                 raise Unreaped("test exit unconfirmed") from None

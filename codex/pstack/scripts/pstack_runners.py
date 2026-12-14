@@ -44,7 +44,8 @@ def tool(name, tree):
     found = shutil.which(name)
     require(found and os.path.isabs(found), f"prepared {name} required on PATH")
     path = Path(found).resolve(strict=True)
-    require(path.is_file() and not path.is_relative_to(tree) and path.name != "rustup",
+    require(path.is_file() and not path.is_relative_to(tree) and not path.is_relative_to(Path.cwd().resolve())
+            and path.name != "rustup",
             "use a prepared external runtime, not a project tool or installer shim")
     return path
 
@@ -114,21 +115,24 @@ def verdict(test, home, code, output):
     kind = test["runner"]
     failure = 101 if kind == "cargo" else 1
     message = "runner failed: incomplete, skipped, empty or inconsistent test report"
-    require(code in (0, failure) and len(output) < 4_000_000, message)
+    require(code in (0, failure), "runner failed: tool or sandbox exit")
+    require(len(output) < 4_000_000, "runner failed: oversized report")
     if kind == "npm":
         match = re.search(rb"(?m)^1\.\.(\d+)\n# tests (\d+)\n# suites 0\n# pass (\d+)\n# fail (\d+)\n"
                           rb"# cancelled 0\n# skipped (\d+)\n# todo 0\n# duration_ms [0-9.]+\s*\Z", output)
-        require(match and output.startswith(b"TAP version 13\n"), message)
+        require(match and output.startswith(b"TAP version 13\n"), "runner failed: no completed TAP report")
         # Node synthesizes a file-level TAP case for an empty module or
         # a load error, even with --test-isolation=none.
         name = re.escape(test["file"].encode())
-        require(not re.search(rb"(?m)^# Subtest: (?:tests/)?" + name + rb"$", output), message)
+        require(not re.search(rb"(?m)^# Subtest: (?:tests/)?" + name + rb"$", output),
+                "runner failed: empty module or load failure")
         planned, total, passed, failed, skipped = map(int, match.groups())
         require(planned == total and len(re.findall(rb"(?m)^(?:not )?ok \d+ - ", output)) == total, message)
     elif kind == "cargo":
         match = re.search(rb"(?m)^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; "
                           rb"0 measured; 0 filtered out; finished in [0-9.]+s\s*\Z", output)
-        require(match and (match[1] == b"ok") == (code == 0), message)
+        require(match and (match[1] == b"ok") == (code == 0),
+                "runner failed: compilation error or incomplete libtest report")
         passed, failed, skipped = map(int, match.groups()[1:])
         total = passed + failed + skipped
         require(re.findall(rb"(?m)^running (\d+) tests?$", output) == [str(total).encode()]
@@ -136,7 +140,7 @@ def verdict(test, home, code, output):
     else:
         path = home / "scratch/report.xml"
         info = safe_path(home, "scratch/report.xml")
-        require(info and info.st_size < 4_000_000, message)
+        require(info and info.st_size < 4_000_000, "runner failed: missing or oversized Bun report")
         raw = path.read_bytes()
         require(b"<!" not in raw, message)
         try:
@@ -150,6 +154,7 @@ def verdict(test, home, code, output):
                 and not root.findall(".//error") and len(root.findall(".//failure")) == failed
                 and len(root.findall(".//skipped")) == skipped, message)
         passed = total - failed - skipped
-    require(passed >= 0 and failed >= 0 and skipped >= 0 and passed + failed > 0
+    require(passed + failed > 0, "runner failed: empty or skipped suite")
+    require(passed >= 0 and failed >= 0 and skipped >= 0
             and passed + failed + skipped == total and bool(code) == bool(failed), message)
     return 10 if failed else 0

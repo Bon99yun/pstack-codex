@@ -1,3 +1,7 @@
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["jsonschema==4.25.1", "psutil==7.1.3", "tomli==2.2.1; python_version < '3.11'"]
+# ///
 """Use the actual historical launchers. Only the model and its app-server are synthetic."""
 import json
 import subprocess
@@ -9,6 +13,7 @@ import test_workflow as workflow
 from pstack_contract import digest, encode
 
 RELEASES = {
+    8: "aa9fb6852c67d03bb01403ca2b2484c62b3a8e8a",
     4: "e3456ea0f073fd33bed91b62d0e59cfae362a5a5",
     5: "a944c6ab3cd006eac74c8516ca226e33f109ce30",
     6: "7e71fa4128bb81cb116bd39a417ae0392dc39dcf",
@@ -175,6 +180,17 @@ class Import(unittest.TestCase):
         self.assertEqual(len(self.w.events("start")), 1)
         if version == 4:
             self.assertIsNone(report["usage"]["tokens"])
+
+    def test_format2_from_v8(self):
+        self.old(8)
+        self.w.define(workflow.task("one"))
+        self.run_old()
+        self.upgrade()
+        self.assertEqual(self.w.call("status", "test")["version"], "0.15.51-codex.8")
+        self.assertFalse(self.migrate()["migrated"])
+        self.assertTrue(self.w.execute(action="resume")["ok"])
+        self.assertEqual(self.raw, self.path.read_bytes())
+        self.assertEqual(len(self.w.events("start")), 1)
 
     def test_v4(self):
         self.earlier(4)
