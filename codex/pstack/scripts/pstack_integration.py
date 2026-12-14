@@ -81,7 +81,7 @@ def assemble(root, folder, state, bundle):
                 "combined changes differ from writer patch")
     module = state["integration"].get("test")
     if module:
-        info = safe_path(tree, "tests/" + module)
+        info = safe_path(tree, "tests/" + (module["file"] if isinstance(module, dict) else module))
         require(info is not None and stat.S_ISREG(info.st_mode), "test must be a regular file in the bundle")
     bundle.update(digest=fingerprint(state, bundle), status="ready", worktree=str(tree))
 
@@ -169,12 +169,19 @@ async def run_test(exe, tree, module, lock, timeout):
         (home / "codex").mkdir(mode=0o700)
         env = {"HOME": str(home), "CODEX_HOME": str(home / "codex"), "TMPDIR": str(home),
                "PATH": "/usr/bin:/bin", "PSTACK_WORKER_DEPTH": "1"}
+        runtime = isinstance(module, dict)
+        if runtime:
+            from pstack_runners import prepare, verdict
+            cwd, args = await asyncio.to_thread(prepare, tree, home, module, env)
+        else:
+            cwd = tree
+            args = ["sandbox", "-P", ":read-only", "--", sys.executable, "-I", "-B", "-c", TEST, module]
         read, write = os.pipe()
         try:
             proc = await asyncio.create_subprocess_exec(
-                sys.executable, "-I", str(Path(__file__).with_name("pstack_guard.py")), str(read), "--test",
-                exe, "sandbox", "-P", ":read-only", "--", sys.executable, "-I", "-B", "-c", TEST, module,
-                env=env, cwd=tree, pass_fds=(read, lock), start_new_session=True,
+                sys.executable, "-I", str(Path(__file__).with_name("pstack_guard.py")), str(read),
+                "--runtime" if runtime else "--test", exe, *args,
+                env=env, cwd=cwd, pass_fds=(read, lock), start_new_session=True,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL)
         except BaseException:
@@ -194,6 +201,8 @@ async def run_test(exe, tree, module, lock, timeout):
                     raise Unreaped("test process cleanup unconfirmed")
             except asyncio.exceptions.TimeoutError:
                 raise Unreaped("test exit unconfirmed") from None
+        if runtime:
+            return verdict(module, home, code - 20, output)
         require(code in (0, 10) and output == f"pstack-unittest-{code}".encode(),
                 "sandbox, test discovery or runner failed, check for missing/skipped tests")
         return code

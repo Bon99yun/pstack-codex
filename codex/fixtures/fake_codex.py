@@ -40,6 +40,11 @@ def schema(out):
     save("v2/TurnStartParams", {"properties": {} if MODE == "old" else {"outputSchema": {}}})
 
 
+if ARGS[:4] == ["sandbox", "-P", "test", "--"]:
+    # Pipeline tests use the model double but exercise the real, isolated CLI sandbox.
+    cli = Path(__file__).with_name("sandbox-cli").read_text()
+    assert cli and Path(cli).resolve() != Path(__file__).resolve()
+    os.execv(cli, [cli, *ARGS])
 if ARGS[:4] == ["sandbox", "-P", ":read-only", "--"]:
     assert ARGS[5:8] == ["-I", "-B", "-c"]
     assert "ENTRY" not in os.environ and "SKILL" not in os.environ

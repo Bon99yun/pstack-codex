@@ -49,8 +49,15 @@ def validate_graph(plan):
             readers.add(key)
             tasks[key]["combined"] = True
     if "test" in config:
-        require(isinstance(config["test"], str) and re.fullmatch(r"test_[a-zA-Z0-9_]{1,80}\.py", config["test"]),
-                "test must name one test_*.py module under tests/")
+        test = config["test"]
+        if isinstance(test, dict):
+            from pstack_runners import RUNNERS
+            require(test.keys() == {"runner", "file"} and isinstance(test["runner"], str)
+                    and test["runner"] in RUNNERS and isinstance(test["file"], str)
+                    and re.fullmatch(RUNNERS[test["runner"]], test["file"]), "invalid fixed test selector")
+        else:
+            require(isinstance(test, str) and re.fullmatch(r"test_[a-zA-Z0-9_]{1,80}\.py", test),
+                    "test must name one test_*.py module under tests/")
     require("test" in config or any(tasks[k]["role"] in ("reviewer", "verifier") for k in readers),
             "integration requires an integrated review, verification or test")
     if "repair" in config:

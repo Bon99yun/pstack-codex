@@ -70,7 +70,9 @@ def supervise(lifetime, command, test=False):
         while time.monotonic() < end:
             child.poll()
             if not signal_group(child.pid, 0) and not any(map(running, seen)):
-                if test and not uncertain and child.returncode in (0, 10, 11):
+                if test == "runtime" and not uncertain and child.returncode in (0, 1, 101):
+                    return 20 + child.returncode  # keep guard failure distinct from test failure
+                if test == "python" and not uncertain and child.returncode in (0, 10, 11):
                     return child.returncode
                 return 1 if uncertain else (12 if test else 0)
             time.sleep(0.025)
@@ -78,5 +80,5 @@ def supervise(lifetime, command, test=False):
 
 
 if __name__ == "__main__":
-    test = sys.argv[2] == "--test"
+    test = {"--test": "python", "--runtime": "runtime"}.get(sys.argv[2])
     sys.exit(supervise(int(sys.argv[1]), sys.argv[3:] if test else sys.argv[2:], test))
