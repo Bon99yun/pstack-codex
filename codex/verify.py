@@ -15,7 +15,7 @@ import port
 
 
 @contextmanager
-def capture():
+def capture(respond=None):
     requests = []
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -24,20 +24,29 @@ def capture():
 
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
-            requests.append(json.loads(body))
+            payload = json.loads(body)
+            requests.append(payload)
+            text = respond(payload) if respond else "fixture"
+            try:
+                self.send_result(text)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # An intentionally interrupted client can disconnect mid-response.
+
+        def send_result(self, text):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
+            item = text if isinstance(text, dict) else {
+                "type": "message", "role": "assistant", "id": "m0",
+                "content": [{"type": "output_text", "text": text}]}
             for event in [
                 {"type": "response.created", "response": {"id": "r0"}},
-                {"type": "response.output_item.done", "item": {
-                    "type": "message", "role": "assistant", "id": "m0",
-                    "content": [{"type": "output_text", "text": "fixture"}]}},
+                {"type": "response.output_item.done", "item": item},
                 {"type": "response.completed", "response": {"id": "r0"}},
             ]:
                 self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
 
-    with http.server.HTTPServer(("127.0.0.1", 0), Handler) as server:
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:

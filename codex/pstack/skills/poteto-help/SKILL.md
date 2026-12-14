@@ -15,6 +15,7 @@ Answer without starting the workflow. Read the relevant sibling skill and give o
 - Review → blast-radius, interrogate, no-comments, no-prose, unslop.
 - Verify → create-verification-skill, maintain-verification-skill, their formal variants and statechart.
 - Compare or partition → arena or swarm. Invoking either alone runs the passes sequentially. See [Codex limits](../../CODEX.md).
+- Optional native roles, bounded CLI execution and recovery → [RUNS.md](../../RUNS.md). Explain the opt-in gates without starting a run.
 - Explain decisions → show-me-your-work, benchmark-checklist, technical-writing.
 
 For a complete list enumerate the sibling SKILL.md files and their descriptions. Never promise an ongoing monitor or automatic activation.

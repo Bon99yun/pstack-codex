@@ -1,0 +1,54 @@
+"""Print the enabled pstack launcher's absolute path. Standalone, no cache layout assumptions."""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import threading
+
+
+def find():
+    with subprocess.Popen(["codex", "app-server", "--stdio"], text=True, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+        def call(method, params, number=None):
+            msg = {"method": method, "params": params}
+            if number:
+                msg["id"] = number
+            print(json.dumps(msg), file=proc.stdin, flush=True)
+            if number:
+                for line in proc.stdout:
+                    reply = json.loads(line)
+                    if reply.get("id") == number and "method" not in reply:
+                        return reply["result"]
+                raise ValueError
+
+        timer = threading.Timer(20, proc.kill)
+        timer.start()
+        try:
+            call("initialize", {"clientInfo": {"name": "pstack-locate", "version": "1"}}, 1)
+            call("initialized", {})
+            data, = call("skills/list", {"cwds": [str(Path.cwd())], "forceReload": True}, 2)["data"]
+            skill, = [s for s in data["skills"] if s.get("pluginId") == "pstack@pstack-codex"
+                      and s.get("enabled") and s["name"] == "pstack:swarm"]
+        finally:
+            timer.cancel()
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    path = Path(skill["path"]).resolve(strict=True)
+    root = path.parents[2]
+    launcher = root / "scripts/pstack_codex.py"
+    if (path != root / "skills/swarm/SKILL.md" or not launcher.is_file()
+            or launcher.resolve() != launcher
+            or json.loads((root / ".codex-plugin/plugin.json").read_bytes())["name"] != "pstack"):
+        raise ValueError
+    return launcher
+
+
+if __name__ == "__main__":
+    try:
+        print(find())
+    except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError):
+        sys.exit("No unique enabled pstack:swarm launcher. Check codex plugin list --json and project policy.")

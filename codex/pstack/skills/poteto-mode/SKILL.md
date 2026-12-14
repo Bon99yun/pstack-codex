@@ -12,6 +12,7 @@ Work directly and sequentially by default. Never delegate unless the user explic
 State the goal and smallest useful check. Read [CODEX.md](../../CODEX.md) before planning. Keep ownership here. For agents explicitly requested and permitted, include the resolved [worker brief](worker.md) and this file's absolute path in the scoped instructions.
 
 - Code crossing a boundary → architect. Compare designs → arena. Review a contested design → interrogate. Partition coverage → swarm.
+- Explicit managed execution or recovery → follow [RUNS.md](../../RUNS.md), check the approved plan and inspect status before any resume. Never duplicate a running or completed slice.
 - Prose → unslop. Documents and commit messages → technical-writing. Review the scoped diff for unnecessary complexity and comments with no-comments, respecting read-only requests.
 - UI and CLI changes → exercise the actual surface with available, authorized tools. Measurements → benchmark-checklist. Long runs → show-me-your-work.
 - PR checks → Babysit. Landing verified changes → Shipping, only when explicitly requested.

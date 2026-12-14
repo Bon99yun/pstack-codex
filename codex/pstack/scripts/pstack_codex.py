@@ -1,8 +1,8 @@
 # /// script
 # requires-python = ">=3.9"
-# dependencies = ["websockets==15.0.1"]
+# dependencies = ["websockets==15.0.1", "jsonschema==4.25.1", "psutil==7.1.3", "tomli==2.2.1; python_version < '3.11'"]
 # ///
-"""Start an opt-in local Codex CLI session with pstack.close_agent."""
+"""Launch a pstack workflow or opt into a Codex session with pstack.close_agent."""
 
 import argparse
 import asyncio
@@ -268,7 +268,7 @@ async def stop(process):
         await process.wait()
 
 
-if __name__ == "__main__":
+def launch():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exec", dest="execute", action="store_true", help="run a single prompt")
     parser.add_argument("--trace", action="store_true", help="log lifecycle evidence to stderr")
@@ -278,4 +278,13 @@ if __name__ == "__main__":
         parser.error("this launcher requires Unix sockets")
     if options.execute and not options.prompt:
         parser.error("--exec requires a prompt")
-    sys.exit(asyncio.run(run(options)))
+    return asyncio.run(run(options))
+
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+    try:
+        from pstack_cli import main
+    except ImportError as error:
+        sys.exit(f"Missing {error.name}. Use uv run --no-project --script with this launcher.")
+    sys.exit(main(launch))

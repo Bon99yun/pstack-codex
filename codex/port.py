@@ -21,6 +21,10 @@ NATIVE = {
 NATIVE_BOOKS = """autonomous-run autopilot-full autopilot-stack babysit
 opening-a-pr pause-safely session-pickup shipping worktree-cleanup""".split()
 NATIVE.update(f"skills/poteto-mode/playbooks/{name}.md" for name in NATIVE_BOOKS)
+NATIVE.update(f"agents/pstack-{role}.toml" for role in
+              "explorer implementer reviewer verifier writer experimenter comment-sicko".split())
+NATIVE.update(f"scripts/pstack_{module}.py" for module in "agents cli contract git guard jobs protocol rpc".split())
+NATIVE.update({"RUNS.md", "examples/inspect.json", "examples/edit.json", "schemas/result.json", "scripts/locate.py"})
 
 DESCRIPTIONS = {
     "setup-pstack": "Review Codex model, effort, workflow and verification preferences for this task.",
@@ -47,9 +51,10 @@ def workflow(name, body):
 
 1. Report the effective project rules, sandbox, approval mode, available verification harness and whether the current session exposes delegation tools. Mark unknowns. Never inspect credentials.
 2. Ask only for unresolved preferences. Offer session defaults, or a supported model and effort the user names. A small budget means fewer comparisons, a larger budget allows more evidence. Neither grants agent use.
-3. Show a table for implementation, verification, reviewers, writing and experiments. Default to the session model for each. Check requested alternatives against the current tool schema or model list. Omit unsupported overrides and report them.
-4. Use the agreed preferences for this conversation. If the user explicitly wants persistent project guidance, preview a small named section in AGENTS.md, preserve existing rules and update only that section on approval. Never change account settings or enable agents.
-5. If the project lacks live or formal checks, offer `$pstack:create-verification-skill` or `$pstack:create-formal-verification-skill` and wait for a request."""
+3. Show a table for implementation, verification, reviewers, writing and experiments. Default to the session model for each. Check requested alternatives against the current tool schema or model list. Stop on an unsupported override and report the conflict.
+4. Use the agreed preferences for this conversation. If the user explicitly wants persistent project guidance, preview a small named section in AGENTS.md, preserve existing rules and update only that section on approval. Never change account settings or the host's agents.enabled flag.
+5. For a specific request to configure project roles or diagnose a managed run, follow [RUNS.md](../../RUNS.md). Only activate roles on explicit request. Preserve existing agent files and project trust settings. Explain that new sessions must actually list the roles.
+6. If the project lacks live or formal checks, offer `$pstack:create-verification-skill` or `$pstack:create-formal-verification-skill` and wait for a request."""
     if name == "poteto-help":
         return """# Help
 
@@ -61,6 +66,7 @@ Answer without starting the workflow. Read the relevant sibling skill and give o
 - Review → blast-radius, interrogate, no-comments, no-prose, unslop.
 - Verify → create-verification-skill, maintain-verification-skill, their formal variants and statechart.
 - Compare or partition → arena or swarm. Invoking either alone runs the passes sequentially. See [Codex limits](../../CODEX.md).
+- Optional native roles, bounded CLI execution and recovery → [RUNS.md](../../RUNS.md). Explain the opt-in gates without starting a run.
 - Explain decisions → show-me-your-work, benchmark-checklist, technical-writing.
 
 For a complete list enumerate the sibling SKILL.md files and their descriptions. Never promise an ongoing monitor or automatic activation."""
@@ -91,6 +97,7 @@ Use `$skill-creator` if available or write SKILL.md with a unique name and focus
 State the goal and smallest useful check. Read [CODEX.md](../../CODEX.md) before planning. Keep ownership here. For agents explicitly requested and permitted, include the resolved [worker brief](worker.md) and this file's absolute path in the scoped instructions.
 
 - Code crossing a boundary → architect. Compare designs → arena. Review a contested design → interrogate. Partition coverage → swarm.
+- Explicit managed execution or recovery → follow [RUNS.md](../../RUNS.md), check the approved plan and inspect status before any resume. Never duplicate a running or completed slice.
 - Prose → unslop. Documents and commit messages → technical-writing. Review the scoped diff for unnecessary complexity and comments with no-comments, respecting read-only requests.
 - UI and CLI changes → exercise the actual surface with available, authorized tools. Measurements → benchmark-checklist. Long runs → show-me-your-work.
 - PR checks → Babysit. Landing verified changes → Shipping, only when explicitly requested.""")
@@ -102,11 +109,14 @@ Make reversible decisions inside the requested scope. Explain uncertainty and ch
     if name == "swarm":
         body = between(body, "3. Pick the worker", "4. Give each", """3. Read [CODEX.md](../../CODEX.md). Prepare a sequential queue of independent slices. Use different models only if expressly requested and supported. Name actual conditions for each race arm.""")
         body = between(body, "Spawn all N", "Every brief", """Process every slice yourself in order, collecting the same report per slice. Only with an explicit user request for agents and available tools may independent slices run concurrently under the protocol. Keep shared writes with a single owner. Preserve the requested base SHA. Mark sequential comparisons as such, with no parallel timing or independent-review claim.""")
-        return body.replace("respawn that worker once", "repeat that slice directly once")
+        body = body.replace("Every brief stands alone.", """For an explicitly requested managed CLI run use [RUNS.md](../../RUNS.md) and the [launcher](../../scripts/pstack_codex.py). Validate the approved plan with check before run. Use status and the per-task evidence for aggregation. Follow the recorded handoff on failure. Never launch the same slices separately.
+
+Every brief stands alone.""")
+        return body.replace("respawn that worker once", "repeat only an authorized, safe read once within its retry budget")
     if name == "arena":
         body = between(body, "3. Pick the runners", "## Phase B", """3. Read [CODEX.md](../../CODEX.md). Choose at least two distinct approaches, label them and keep the inputs fixed. Use the session model unless the user requested a supported override.
 4. Use separate notes or authorized scratch locations. Never overwrite the user's checkout to stage an alternative.""")
-        body = between(body, "Spawn all N", "If a candidate", """Produce alternatives sequentially yourself with the same brief. Record each artifact, rationale and rejected choices. Independent attempts may use agents only if the user explicitly requests agents and the protocol permits it.""")
+        body = between(body, "Spawn all N", "If a candidate", """Produce alternatives sequentially yourself with the same brief. Record each artifact, rationale and rejected choices. Independent attempts may use agents only if the user explicitly requests agents and the protocol permits it. For a requested managed run use [RUNS.md](../../RUNS.md), distinct task IDs and disjoint write paths. Compare the results and retained patches before choosing.""")
         return between(body, "After all Phase B", "## Phase D", """Score labeled outputs locally against the rubric. Only use a separate read-only judge if explicitly requested and allowed under the protocol. Record whether independent judging was possible. Never label self-review as blind or cross-model.""")
     if name == "interrogate":
         return between(body, "Run Phase A", "> Break", """Read [CODEX.md](../../CODEX.md). Test distinct failure hypotheses yourself sequentially against the same scoped changes. Optional agents require an explicit user request and permission. Give each authorized reviewer a disjoint probe, the intent and this brief. Inspect commands for safety before rerunning them.""")

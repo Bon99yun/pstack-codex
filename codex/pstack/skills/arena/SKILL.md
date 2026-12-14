@@ -20,7 +20,7 @@ Every candidate gets the same prompt, so the prompt is the contract.
 
 ## Phase B: Fan out
 
-Produce alternatives sequentially yourself with the same brief. Record each artifact, rationale and rejected choices. Independent attempts may use agents only if the user explicitly requests agents and the protocol permits it.
+Produce alternatives sequentially yourself with the same brief. Record each artifact, rationale and rejected choices. Independent attempts may use agents only if the user explicitly requests agents and the protocol permits it. For a requested managed run use [RUNS.md](../../RUNS.md), distinct task IDs and disjoint write paths. Compare the results and retained patches before choosing.
 
 If a candidate produces no output, proceed with N-1 and note the dropout.
 

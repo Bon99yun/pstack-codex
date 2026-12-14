@@ -1,0 +1,498 @@
+# /// script
+# requires-python = ">=3.9"
+# dependencies = ["jsonschema==4.25.1", "psutil==7.1.3", "tomli==2.2.1; python_version < '3.11'"]
+# ///
+"""Offline, end-to-end launcher tests using real Git and a local app-server double."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE / "pstack/scripts"
+ENTRY = SCRIPTS / "pstack_codex.py"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(SCRIPTS))
+from pstack_contract import Refusal, plan_from, result_from  # noqa: E402
+
+
+def task(name, prompt="pass", path=None, **kw):
+    return dict(id=name, role="implementer" if path else "explorer", prompt=prompt,
+                write_paths=[path] if path else [], **kw)
+
+
+class Workflow(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="pstack test ")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.root = self.home / "project"
+        self.root.mkdir()
+        executable = self.home / "codex"
+        shutil.copyfile(HERE / "fixtures/fake_codex.py", executable)
+        executable.chmod(0o700)
+        self.env = dict(HOME=str(self.home), CODEX_HOME=str(self.home / "codex-home"),
+                        PATH=str(self.home) + os.pathsep + os.environ["PATH"],
+                        GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", ENTRY=str(ENTRY),
+                        SKILL=str(HERE / "pstack/skills/swarm/SKILL.md"))
+        self.plan = self.home / "plan"
+        self.folder = self.home / ".local/state/pstack-codex/test"
+        self.cli = [sys.executable, str(ENTRY)]
+        self.git("init", "-q")
+        for filename in ("left.txt", "right.txt", "other.txt"):
+            (self.root / filename).write_text("original\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base")
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], env=self.env, cwd=self.root, text=True)
+
+    def call(self, *args, code=0, env=None, cwd=None, entry=None):
+        r = subprocess.run([sys.executable, str(entry or ENTRY), *map(str, args)], capture_output=True,
+                           text=True, env=env or self.env, cwd=cwd or self.root, timeout=35)
+        self.assertEqual(r.returncode, code, (args, r.stdout, r.stderr))
+        if code == 2:
+            return r.stderr
+        if entry or args[0] == "diff":
+            return r.stdout.strip()
+        return json.loads(r.stdout)
+
+    def define(self, *tasks, **fields):
+        self.plan.write_text(json.dumps({"id": "test", "tasks": tasks, **fields}))
+
+    def execute(self, *flags, action="run", **options):
+        return self.call(action, self.plan, "--delegate", *flags, **options)
+
+    def events(self, kind=None):
+        log = self.home / "events"
+        data = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [ev for ev in data if not kind or ev["kind"] == kind]
+
+    def wait_event(self, kind):
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            if self.events(kind):
+                return self.events(kind)[-1]
+            time.sleep(0.05)
+        self.fail("no " + kind)
+
+    def background(self, *flags):
+        proc = subprocess.Popen([*self.cli, "run", str(self.plan), "--delegate", *flags],
+                                cwd=self.root, env=self.env, text=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+        self.addCleanup(self.stop_process, proc)
+        return proc
+
+    def stop_process(self, proc):
+        if proc.poll() is None:
+            proc.kill()
+        proc.communicate(timeout=5)
+
+    def gone(self, pid):
+        end = time.monotonic() + 6
+        while time.monotonic() < end:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        self.fail(f"surviving process {pid}")
+
+    def test_no_delegation_by_default_and_no_shell_expansion(self):
+        self.define(task("one", "private $(touch bad)"))
+        self.assertFalse(self.call("check", self.plan)["authorized"])
+        self.assertIn("permission", self.call("run", self.plan, code=2))
+        self.assertFalse(self.events())
+        self.assertFalse(self.folder.exists())
+        self.assertTrue(self.execute()["ok"])
+        self.assertFalse((self.root / "bad").exists())
+        self.assertNotIn("private $(touch bad)", (self.folder / "checkpoint.json").read_text())
+
+    def test_reject_paths_limits_unknowns_before_execution(self):
+        bad = ({"max_parallel": 0}, {"max_parallel": True}, {"max_parallel": 9}, {"max_depth": -1},
+               {"max_depth": 2}, {"timeout_seconds": 0}, {"timeout_seconds": 2.5}, {"allow": True},
+               {"routes": {"reviewer": {"sandbox": "full"}}}, {"routes": {"typo": {}}}, {"id": "../escape"})
+        for row in bad:
+            self.define(task("a"), **row)
+            with self.subTest(row=row), self.assertRaises(Refusal):
+                plan_from(self.plan)
+        for path in ("../x", "/tmp/a", "a/../b", ".git/file", ".Codex/config.toml", ".agents/x",
+                     "a/./b", "x/**", "ab//x", "a\\b", "nul\0", "trailing/", "a:b", " "):
+            self.define(task("a", "write", path))
+            with self.subTest(path=path), self.assertRaises(Refusal):
+                plan_from(self.plan)
+        for a, b in (("one", "one/two"), ("a/b", "a"), ("A", "a"), ("é", "e\u0301")):
+            self.define(task("a", "write", a), task("b", "write", b))
+            with self.assertRaises(Refusal):
+                plan_from(self.plan)
+        for tasks in ([task("a"), task("a")], [task("a", retries=1)], [task("a", retries=3, idempotent=True)],
+                      [task("a", "write", "x", idempotent=True)], [dict(task("a"), role="unknown")],
+                      [dict(task("a"), write_paths=["x"])], [dict(task("a"), delegate=True)]):
+            self.define(*tasks)
+            with self.assertRaises(Refusal):
+                plan_from(self.plan)
+        self.plan.write_text('{"tasks":[],"tasks":[]}')
+        with self.assertRaises(Refusal):
+            plan_from(self.plan)
+        self.assertFalse(self.events())
+
+    def test_depth_host_and_write_authorization(self):
+        self.define(task("a"), max_depth=0)
+        self.assertIn("depth", self.execute(code=2))
+        self.define(task("a", "write", "x"), max_parallel=2)
+        self.assertIn("--allow-write", self.execute(code=2))
+        self.assertIn("nested", self.execute("--allow-write", env=dict(self.env, PSTACK_WORKER_DEPTH="1"), code=2))
+        for mode in ("disabled", "cap", "negative-depth", "readonly", "extra-roots", "old"):
+            with self.subTest(mode=mode):
+                self.execute("--allow-write", code=2, env=dict(self.env, FAKE_MODE=mode))
+        self.assertFalse(self.events("start"))
+        self.assertFalse(self.folder.exists())
+
+    def test_nested_tools_fail_closed(self):
+        self.define(task("a"))
+        result = self.execute(env=dict(self.env, FAKE_MODE="nested-enabled"), code=1)
+        self.assertIn("nested", result["tasks"]["a"]["handoff"])
+        self.assertFalse(self.events("start"))
+
+    def test_peak_and_recursion(self):
+        self.define(*[task("job" + str(i), "slow") for i in range(4)], task("nested", "nested"), max_parallel=2)
+        data = self.execute()
+        self.assertEqual(data["counts"], {"succeeded": 5})
+        live = peak = 0
+        for e in self.events():
+            live += (e["kind"] == "start") - (e["kind"] == "finish")
+            peak = max(live, peak)
+        self.assertEqual((peak, live), (2, 0))
+        self.assertTrue(all(e["sandbox"]["type"] == "readOnly" for e in self.events("thread") if e["worker"]))
+
+    def test_model_inheritance_and_override(self):
+        self.define(task("one"), task("two", effort="low"), dict(task("three"), role="reviewer"),
+                    routes={"explorer": {"model": "other", "effort": "high"}})
+        data = self.execute()
+        rows = [data["tasks"][name]["attempts"][0] for name in ("one", "two", "three")]
+        self.assertEqual([(x["model"], x["effort"]) for x in rows],
+                         [("other", "high"), ("other", "low"), ("default", "low")])
+        self.assertNotIn("model", self.events("thread")[-1]["fields"])
+        self.assertNotIn("config", self.events("thread")[-1]["fields"])
+        self.assertTrue(all(r["turn_id"] and r["thread_id"] for r in rows))
+
+    def test_invalid_routes_preflight_even_for_later_tasks(self):
+        for route in ({"model": "absent"}, {"effort": "ultra"}, {"model": "other", "effort": "bad"}):
+            self.define(task("valid"), task("bad", **route))
+            self.assertIn("model", self.execute(code=2))
+        self.assertFalse(self.events("start"))
+        self.define(task("one"))
+        self.assertIn("mismatch", self.execute(code=1, env=dict(self.env, FAKE_MODE="mismatch"))
+                      ["tasks"]["one"]["handoff"])
+
+    def test_retries_are_finite(self):
+        self.define(task("later", "flaky", idempotent=True, retries=2),
+                    task("never", "fail", idempotent=True, retries=2), task("once", "abort"))
+        data = self.execute(code=1)
+        self.assertEqual(data["counts"], {"succeeded": 1, "failed": 2})
+        self.assertEqual([len(data["tasks"][n]["attempts"]) for n in ("later", "never", "once")], [2, 3, 1])
+        self.execute(action="resume", code=1)
+        self.assertEqual(len(self.events("start")), 6)
+
+    def test_bad_results_and_manual_requests_are_not_success(self):
+        actions = ("extra", "bad-id", "duplicate", "malformed", "bad-proof", "partial", "approve", "reroute")
+        self.define(*(task(s, s) for s in (*actions, "issues", "blocked", "ok")), max_parallel=3)
+        result = self.execute(code=1)
+        self.assertEqual(result["counts"], {"failed": len(actions), "blocked": 1, "issues": 1, "succeeded": 1})
+        self.assertEqual(result["tasks"]["issues"]["handoff"], "manual check")
+        for text in ("null", '{"a":NaN}', "x" * 32769):
+            with self.assertRaises(Refusal):
+                result_from(text, "a", [])
+
+    def test_timeout_interrupt_kills_descendants_and_unblocks_queue(self):
+        self.define(task("slow", "hang", retries=1, idempotent=True), task("quick", "leak"), timeout_seconds=2)
+        result = self.execute(code=1)
+        self.assertEqual(result["counts"], {"timed_out": 1, "succeeded": 1})
+        self.assertEqual(len(self.events("interrupt")), 2)
+        self.assertEqual(len(self.events("child")), 3)
+        for e in self.events("child"):
+            self.gone(e["child"])
+
+    def test_cancel_separate_child_session(self):
+        self.define(task("one", "separate"))
+        proc = self.background()
+        event = self.wait_event("child")
+        self.call("cancel", "test")
+        output, errors = proc.communicate(timeout=12)
+        self.assertEqual(proc.returncode, 1, errors)
+        self.assertEqual(json.loads(output)["counts"], {"cancelled": 1})
+        self.gone(event["child"])
+
+    def test_slow_checkout_does_not_block_sibling_timeout(self):
+        # Let a checkout proceed only once its sibling has timed out and interrupted the turn.
+        wrapper = self.home / "git"
+        wrapper.write_text("""#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+if "worktree" in sys.argv and "add" in sys.argv:
+    log = Path.home() / "events"
+    for _ in range(160):
+        if log.exists() and '"kind": "interrupt"' in log.read_text():
+            break
+        time.sleep(0.05)
+    else:
+        sys.exit(9)
+os.execv(os.environ["REAL_GIT"], sys.argv)
+""")
+        wrapper.chmod(0o700)
+        self.define(task("sleepy", "hang"), task("writer", "write", "left.txt"),
+                    timeout_seconds=2, max_parallel=2)
+        result = self.execute("--allow-write", env=dict(self.env, REAL_GIT=shutil.which("git")), code=1)
+        self.assertEqual(result["counts"], {"timed_out": 1, "succeeded": 1})
+        self.gone(self.events("child")[0]["child"])
+
+    def test_cancel_resume_preserves_success_and_write(self):
+        self.define(task("ok"), task("inflight", "write-hang", "left.txt"), task("pending"))
+        proc = self.background("--allow-write")
+        event = self.wait_event("child")
+        state = self.call("status", "test", code=1)
+        self.assertTrue(state["active"])
+        self.assertEqual(state["counts"], {"succeeded": 1, "running": 1, "pending": 1})
+        self.assertIn("owns", self.execute("--allow-write", action="resume", code=2))
+        self.assertIn("owns", self.execute("--allow-write", code=2))
+        cancel = self.call("cancel", "test")
+        self.assertFalse(cancel["confirmed"])
+        output, errors = proc.communicate(timeout=12)
+        self.assertEqual(proc.returncode, 1, errors)
+        self.gone(event["child"])
+        self.assertEqual(json.loads(output)["counts"], {"succeeded": 1, "pending": 1, "cancelled": 1})
+        self.assertIn("not active", self.call("cancel", "test", code=2))
+        resumed = self.execute("--allow-write", "--retry-interrupted", action="resume", code=1)
+        self.assertEqual(resumed["counts"], {"succeeded": 2, "cancelled": 1})
+        self.assertEqual([x["task"] for x in self.events("start")], ["ok", "inflight", "pending"])
+        self.assertEqual((Path(event["cwd"]) / "left.txt").read_text(), "edited inflight\n")
+        self.assertEqual((self.root / "left.txt").read_text(), "original\n")
+        self.assertIn("retaining", self.call("cleanup", "test", "inflight", "--confirm", code=2))
+
+    def test_sigkill_guard_and_no_write_replay(self):
+        self.define(task("writer", "write-hang", "left.txt"), task("pending"))
+        proc = self.background("--allow-write")
+        event = self.wait_event("child")
+        proc.kill()
+        proc.communicate(timeout=6)
+        self.gone(event["child"])
+        self.gone(event["pid"])
+        self.assertEqual(self.call("status", "test", code=1)["counts"], {"interrupted": 1, "pending": 1})
+        self.assertEqual(self.execute("--allow-write", action="resume", code=1)["counts"],
+                         {"interrupted": 1, "succeeded": 1})
+        self.assertEqual((Path(event["cwd"]) / "left.txt").read_text(), "edited writer\n")
+        self.assertEqual(len(self.events("wrote")), 1)
+
+    def test_signal_and_opt_in_read_recovery(self):
+        self.define(task("read", "hang", idempotent=True, retries=1), timeout_seconds=2)
+        proc = self.background()
+        event = self.wait_event("child")
+        proc.send_signal(signal.SIGTERM)
+        proc.communicate(timeout=10)
+        self.gone(event["child"])
+        self.assertEqual(self.execute(action="resume", code=1)["counts"], {"cancelled": 1})
+        self.assertEqual(self.execute("--retry-interrupted", action="resume", code=1)["counts"], {"timed_out": 1})
+        self.assertEqual(len(self.events("start")), 2)
+
+    def test_private_atomic_checkpoint_and_mismatched_owner(self):
+        self.define(task("ok"))
+        self.execute()
+        path = self.folder / "checkpoint.json"
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.folder.stat().st_mode & 0o777, 0o700)
+        self.assertFalse(list(self.folder.glob(".pstack-*")))
+        before = self.events("server")
+        self.assertIn("id exists", self.execute(code=2))
+        self.assertTrue(self.execute(action="resume")["ok"])
+        self.assertEqual(self.events("server"), before)
+        alt = self.home / "alt"
+        self.git("worktree", "add", "--quiet", "--detach", str(alt))
+        self.assertIn("owner", self.execute(action="resume", code=2, cwd=alt))
+        self.define(task("ok", "different"))
+        self.assertIn("plan differs", self.execute(action="resume", code=2))
+        self.define(task("ok"))
+        self.git("switch", "-qc", "changed")
+        self.assertIn("branch", self.execute(action="resume", code=2))
+        self.assertEqual(len(self.events("start")), 1)
+        path.chmod(0o644)
+        self.assertIn("permissions", self.call("status", "test", code=2))
+        path.chmod(0o600)
+        obj = json.loads(path.read_bytes())
+        obj["state"]["tasks"]["ok"]["status"] = "pending"
+        path.write_text(json.dumps(obj))
+        self.assertIn("damaged", self.execute(action="resume", code=2))
+        path.write_text("{")
+        self.assertIn("malformed", self.call("status", "test", code=2))
+        path.unlink()
+        path.symlink_to(self.plan)
+        self.assertIn("unsafe", self.call("status", "test", code=2))
+
+    def test_parallel_worktrees_apply_and_cleanup(self):
+        self.define(task("left", "write", "left.txt"), task("right", "write", "new dir/new.txt"),
+                    task("remove", "write-delete", "right.txt"), max_parallel=3)
+        (self.root / "other.txt").write_text("user edits")
+        self.git("add", "other.txt")
+        self.git("worktree", "add", "--quiet", "--detach", str(self.home / "existing"))
+        before = self.git("status", "--porcelain")
+        result = self.execute("--allow-write")
+        self.assertEqual(result["counts"], {"succeeded": 3})
+        self.assertEqual(len({e["cwd"] for e in self.events("wrote")}), 3)
+        self.assertEqual(self.git("status", "--porcelain"), before)
+        self.assertIn("confirm", self.call("apply", "test", "left", code=2))
+        self.assertIn("retaining", self.call("cleanup", "test", "left", "--confirm", code=2))
+        for name in ("left", "right", "remove"):
+            patch = self.call("diff", "test", name)
+            self.assertIn("diff --git", patch)
+            self.call("apply", "test", name, "--confirm")
+            self.assertIn("unapplied", self.call("apply", "test", name, "--confirm", code=2))
+            self.call("cleanup", "test", name, "--confirm")
+            self.assertFalse(Path(result["tasks"][name]["worktree"]).exists())
+            self.assertEqual(self.call("diff", "test", name), patch)
+        self.assertEqual((self.root / "other.txt").read_text(), "user edits")
+        self.assertEqual(self.git("diff", "--cached", "--name-only").strip(), "other.txt")
+        self.assertEqual((self.root / "left.txt").read_text(), "edited left\n")
+        self.assertFalse((self.root / "right.txt").exists())
+        self.assertTrue((self.home / "existing" / ".git").is_file())
+        self.assertTrue((self.root / "new dir/new.txt").is_file())
+
+    def test_dirty_checkout_and_post_review_tampering(self):
+        self.define(task("changed", "write", "left.txt"))
+        original = self.root / "left.txt"
+        original.write_text("unsaved")
+        data = self.execute("--allow-write")
+        self.assertIn("overlap", self.call("apply", "test", "changed", "--confirm", code=2))
+        self.assertEqual(original.read_text(), "unsaved")
+        original.write_text("original\n")
+        tree = Path(data["tasks"]["changed"]["worktree"])
+        (tree / "left.txt").write_text("edited after review")
+        self.assertIn("worktree changed", self.call("apply", "test", "changed", "--confirm", code=2))
+        (self.folder / "changed.patch").write_text("bad bytes")
+        self.assertIn("patch changed", self.call("apply", "test", "changed", "--confirm", code=2))
+        self.assertEqual(original.read_text(), "original\n")
+
+    def test_locked_worktree_preserved_even_after_apply(self):
+        self.define(task("write", "write", "left.txt"))
+        data = self.execute("--allow-write")
+        tree = Path(data["tasks"]["write"]["worktree"])
+        self.call("apply", "test", "write", "--confirm")
+        self.git("worktree", "lock", str(tree))
+        self.assertIn("locked", self.call("cleanup", "test", "write", "--confirm", code=2))
+        self.assertEqual((tree / "left.txt").read_text(), "edited write\n")
+        self.git("worktree", "unlock", str(tree))
+        self.call("cleanup", "test", "write", "--confirm")
+
+    def test_hidden_index_edits_and_replaced_worktree(self):
+        self.define(task("write", "write", "left.txt"))
+        data = self.execute("--allow-write")
+        tree = Path(data["tasks"]["write"]["worktree"])
+        self.git("update-index", "--assume-unchanged", "left.txt")
+        (self.root / "left.txt").write_text("invisible edits")
+        self.assertIn("assume-unchanged", self.call("apply", "test", "write", "--confirm", code=2))
+        self.assertEqual((self.root / "left.txt").read_text(), "invisible edits")
+        tree.rename(tree.with_name("preserved"))
+        tree.symlink_to(self.root)
+        self.assertIn("redirected", self.call("cleanup", "test", "write", "--confirm", code=2))
+        self.assertEqual((self.root / "left.txt").read_text(), "invisible edits")
+
+    def test_untracked_overlap_and_preserve_dirty_cleanup(self):
+        self.define(task("new", "write", "new.txt"))
+        self.execute("--allow-write")
+        (self.root / "new.txt").write_text("untracked user file")
+        self.assertIn("overlap", self.call("apply", "test", "new", "--confirm", code=2))
+        (self.root / "new.txt").unlink()
+        self.call("apply", "test", "new", "--confirm")
+        (self.root / "new.txt").write_text("further edits")
+        self.assertIn("retaining", self.call("cleanup", "test", "new", "--confirm", code=2))
+        self.assertTrue((self.folder / "trees/new/new.txt").exists())
+
+    def test_failed_outside_symlink_or_unreported_edits_never_apply(self):
+        actions = ("write-fail", "write-lie", "escape", "write-link", "write-malformed")
+        self.define(*(task(name, name, name + ".txt") for name in actions), max_parallel=2)
+        data = self.execute("--allow-write", code=1)
+        self.assertEqual(data["counts"], {"failed": len(actions)})
+        for name in actions:
+            self.assertTrue(Path(data["tasks"][name]["worktree"]).exists())
+            self.assertIn("unapplied", self.call("apply", "test", name, "--confirm", code=2))
+        self.execute("--allow-write", action="resume", code=1)
+        self.assertEqual(len(self.events("wrote")), len(actions))
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_symlink_scope_and_protected_location(self):
+        (self.root / "outside").symlink_to(self.home)
+        self.define(task("one", "write", "outside/file"))
+        self.assertIn("symlink", self.execute("--allow-write", code=2))
+        self.define(task("one"))
+        env = dict(self.env, XDG_STATE_HOME=str(self.root / "state"))
+        self.assertIn("outside", self.execute(code=2, env=env))
+        self.assertFalse(self.events("start"))
+
+    def test_agent_ownership_activation_routes_and_removal(self):
+        folder = self.root / ".codex" / "agents"
+        folder.mkdir(parents=True)
+        user = folder / "mine.toml"
+        user.write_text('name = "pstack-reviewer"\n')
+        self.assertIn("already exists", self.call("agents", "install", code=2))
+        self.assertEqual(list(folder.iterdir()), [user])
+        user.write_text('name = "mine"\n')
+        roles = self.call("agents", "install")["installed"]
+        self.assertEqual(len(roles), 7)
+        self.assertEqual(self.call("agents", "status")["owned"], roles)
+        for role in roles:
+            content = (folder / role).read_text()
+            for key in ("sandbox_mode =", "approval_policy =", "model =", "model_reasoning_effort ="):
+                self.assertNotIn(key, content)
+        target = folder / "pstack-reviewer.toml"
+        self.plan.write_text('{"reviewer":{"model":"absent"}}')
+        self.assertIn("unavailable", self.call("agents", "update", "--routes", self.plan, code=2))
+        self.plan.write_text('{"reviewer":{"model":"other","effort":"low"}}')
+        self.call("agents", "update", "--routes", self.plan)
+        owned = target.read_text()
+        self.assertIn('model = "other"', owned)
+        self.call("agents", "update")
+        self.assertEqual(owned, target.read_text())
+        target.write_text("# user edits")
+        for action in ("install", "update", "remove"):
+            self.assertIn("modified", self.call("agents", action, code=2))
+            self.assertEqual(target.read_text(), "# user edits")
+        target.write_text(owned)
+        self.call("agents", "remove")
+        self.assertEqual(list(folder.iterdir()), [user])
+        target.symlink_to(user)
+        self.assertIn("symlink", self.call("agents", "install", code=2))
+        self.assertEqual(user.read_text(), 'name = "mine"\n')
+
+    def test_new_project_and_user_home_boundary(self):
+        fresh = self.home / "fresh"
+        fresh.mkdir()
+        subprocess.check_call(["git", "init", "-q"], cwd=fresh, env=self.env)
+        self.assertIn("user Codex home", self.call("agents", "install", code=2, cwd=fresh,
+                                                   env=dict(self.env, CODEX_HOME=str(fresh / ".codex"))))
+        self.assertFalse((fresh / ".codex/agents").exists())
+        self.assertEqual(len(self.call("agents", "install", cwd=fresh)["installed"]), 7)
+        self.assertEqual(len(self.call("agents", "remove", cwd=fresh)["removed"]), 7)
+
+    def test_discovery_doctor_and_missing_capability(self):
+        locate = SCRIPTS / "locate.py"
+        self.assertEqual(self.call(entry=locate), str(ENTRY))
+        for mode in ("disabled", "ambiguous"):
+            r = subprocess.run([sys.executable, str(locate)], env=dict(self.env, FAKE_MODE=mode),
+                               capture_output=True, timeout=5)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertFalse(r.stdout)
+        self.assertTrue(self.call("doctor")["close_agent"])
+        env = dict(self.env, FAKE_MODE="old-close")
+        self.assertFalse(self.call("doctor", env=env, code=1)["close_agent"])
+        self.assertIn("lifecycle", self.call("--exec", "do not run", env=env, code=2))
+        self.assertFalse(self.events("unexpected"))
+        self.assertIn("unavailable", self.call("doctor", env=dict(self.env, PATH="/missing"), code=2))
+
+
+if __name__ == "__main__":
+    unittest.main()

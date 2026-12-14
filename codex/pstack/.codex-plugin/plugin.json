@@ -1,6 +1,6 @@
 {
   "name": "pstack",
-  "version": "0.15.51-codex.2",
+  "version": "0.15.51-codex.3",
   "description": "Explicit Codex workflows for design, debugging, verification and review. Adapted from pstack by Lauren Tan.",
   "license": "MIT",
   "skills": "./skills/",
