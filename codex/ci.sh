@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Re-enter with a fresh environment, including for local reproductions.
+set -euo pipefail
+if [[ $# == 1 ]]; then
+  root=$(mktemp -d)
+  trap 'rm -rf -- "$root"' EXIT
+  root=$(cd "$root" && pwd -P)
+  mkdir -m 700 "$root/home" "$root/codex" "$root/tmp"
+  env -i PATH="$PATH" HOME="$root/home" CODEX_HOME="$root/codex" TMPDIR="$root/tmp" \
+    CI=true PYTHONDONTWRITEBYTECODE=1 GIT_CONFIG_NOSYSTEM=1 LANG=en_US.UTF-8 bash "$0" "$1" isolated
+  exit
+fi
+[[ $2 == isolated && $CI == true ]]
+test "$(codex --version)" = "codex-cli 0.177.4"
+node --version
+bun --version
+cargo --version
+case "$1" in
+  unit)
+    ruff check codex
+    python codex/port.py --check
+    python codex/test_close_agent.py -v
+    python codex/test_live.py -v
+    python codex/test_sync.py -v
+    python codex/test_runners.py -v
+    python codex/test_migration.py -v
+    python codex/test_workflow.py -v
+    ;;
+  native)
+    python codex/verify.py
+    python codex/test_native.py
+    python codex/test_native.py --upgrade
+    ;;
+  tools)
+    case "$(uname -s)-$(uname -m)" in
+      Darwin-arm64) os=darwin_aarch64; hash=65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866 ;;
+      Linux-x86_64) os=linux; hash=47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4 ;;
+      *) exit 1 ;;
+    esac
+    export LEAN_SYSROOT="$HOME/lean-4.34.1-$os" TLA2TOOLS="$HOME/tla2tools.jar"
+    curl -fsSL --retry 2 --max-time 180 https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar -o "$TLA2TOOLS"
+    curl -fsSL --retry 2 --max-time 480 "https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-$os.tar.zst" -o "$HOME/lean.zst"
+    printf '%s  %s\n' "$hash" "$HOME/lean.zst" 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 "$TLA2TOOLS" | shasum -a 256 -c -
+    zstd -dc "$HOME/lean.zst" | tar -xf - -C "$HOME"
+    "$LEAN_SYSROOT/bin/lean" --version
+    java -version
+    bash codex/test-tools.sh
+    ;;
+  *) exit 1 ;;
+esac
