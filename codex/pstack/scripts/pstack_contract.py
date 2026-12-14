@@ -110,15 +110,19 @@ def role_file(role):
     return path, data
 
 
+def folded_path(name):
+    return tuple(unicodedata.normalize("NFC", name).casefold().split("/"))
+
+
 def path_key(name):
     require(isinstance(name, str) and 0 < len(name) <= 1024
             and all(c.isprintable() and c not in "\\:*?[]\"" for c in name),
             "expected a literal project-relative path")
-    parts = unicodedata.normalize("NFC", name).casefold().split("/")
+    parts = folded_path(name)
     require(all(p.strip() == p and p and not p.endswith(".") and p not in
                 {".git", ".codex", ".agents", ".gitmodules"} for p in parts),
             "unsafe, reserved or non-canonical path")
-    return tuple(parts)
+    return parts
 
 
 def owns(paths, name):

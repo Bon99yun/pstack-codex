@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 SCRIPTS = HERE / "pstack/scripts"
@@ -21,6 +22,7 @@ ENTRY = SCRIPTS / "pstack_codex.py"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
 from pstack_contract import Refusal, plan_from, result_from  # noqa: E402
+from pstack_git import safe_path  # noqa: E402
 
 
 def task(name, prompt="pass", path=None, **kw):
@@ -128,7 +130,8 @@ class Workflow(unittest.TestCase):
             self.define(task("a", "write", path))
             with self.subTest(path=path), self.assertRaises(Refusal):
                 plan_from(self.plan)
-        for a, b in (("one", "one/two"), ("a/b", "a"), ("A", "a"), ("é", "e\u0301")):
+        for a, b in (("one", "one/two"), ("a/b", "a"), ("A", "a"), ("é", "e\u0301"),
+                     ("한글", "\u1112\u1161\u11ab\u1100\u1173\u11af")):
             self.define(task("a", "write", a), task("b", "write", b))
             with self.assertRaises(Refusal):
                 plan_from(self.plan)
@@ -424,10 +427,173 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.assertEqual(len(self.events("wrote")), len(actions))
         self.assertFalse(self.git("status", "--porcelain"))
 
-    def test_symlink_scope_and_protected_location(self):
+    def assert_unsafe_scope(self, *tasks, error="symlink"):
+        self.define(*tasks, max_parallel=2)
+        self.assertIn(error, self.call("check", self.plan, code=2))
+        self.assertIn(error, self.execute("--allow-write", code=2))
+        self.assertFalse(self.events())
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(self.git("worktree", "list", "--porcelain").count("worktree "), 1)
+
+    def test_relative_link_alias_and_masked_committed_link(self):
+        (self.root / "docs").mkdir()
+        (self.root / "docs/index.md").write_text("fixture\n")
+        link = self.root / "manual"
+        link.symlink_to("docs")
+        self.git("add", "--", "docs/index.md", "manual")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "link")
+        pair = (task("setup", "write", "docs/index.md"), task("checks", "write", "manual/index.md"))
+        self.assert_unsafe_scope(*pair)
+        self.assert_unsafe_scope(pair[1])
+        # The detached writer would still check out HEAD, even though the user removed the link.
+        link.unlink()
+        self.git("add", "-u", "--", "manual")
+        self.assert_unsafe_scope(*pair)
+        link.mkdir()
+        (link / "index.md").write_text("user edits")
+        self.assert_unsafe_scope(*pair)
+        self.assertEqual((link / "index.md").read_text(), "user edits")
+
+    def test_staged_link_missing_from_checkout_at_preflight_and_apply(self):
+        writer = task("writer", "write", "manual/new.md")
+        link = self.root / "manual"
+        link.symlink_to(".")
+        self.git("add", "--", "manual")
+        link.unlink()
+        staged = self.git("ls-files", "--stage", "--", "manual")
+        self.assertTrue(staged.startswith("120000 "))
+        self.assert_unsafe_scope(writer)
+        self.assertEqual(self.git("ls-files", "--stage", "--", "manual"), staged)
+        self.git("restore", "--staged", "--", "manual")
+        result = self.execute("--allow-write")
+        link.symlink_to(".")
+        self.git("add", "--", "manual")
+        link.unlink()
+        self.assertIn("symlink", self.call("apply", "test", "writer", "--confirm", code=2))
+        self.assertEqual(self.git("ls-files", "--stage", "--", "manual"), staged)
+        self.assertFalse(link.exists())
+        self.assertEqual((Path(result["tasks"]["writer"]["worktree"]) / "manual/new.md").read_text(),
+                         "edited writer\n")
+
+    def test_broken_loop_external_and_leaf_links(self):
+        (self.root / "dir").mkdir()
+        for name, target in (("dangling", "missing"), ("loop", "loop"), ("external", self.home)):
+            (self.root / "dir" / name).symlink_to(target)
+            with self.subTest(name=name):
+                self.assert_unsafe_scope(task("one", "write", f"dir/{name}/file"))
+        self.assert_unsafe_scope(task("one", "write", "dir/dangling"))
+        os.link(self.root / "left.txt", self.root / "other-link")
+        self.assert_unsafe_scope(task("one", "write", "other-link"), error="unsafe file")
+
+    def test_never_probe_descendants_through_a_link(self):
         (self.root / "outside").symlink_to(self.home)
-        self.define(task("one", "write", "outside/file"))
-        self.assertIn("symlink", self.execute("--allow-write", code=2))
+        with mock.patch("os.stat", wraps=os.stat) as probe:
+            with self.assertRaisesRegex(Refusal, "symlink"):
+                safe_path(self.root, "outside/project/left.txt")
+        self.assertEqual(probe.call_count, 1)
+        self.assertEqual(probe.call_args.args, ("outside",))
+        self.assertFalse(probe.call_args.kwargs["follow_symlinks"])
+        self.assertIsInstance(probe.call_args.kwargs["dir_fd"], int)
+
+    def test_directory_replaced_between_stat_and_open(self):
+        directory = self.root / "docs"
+        directory.mkdir()
+        original_open = os.open
+
+        def replace(name, flags, **kwargs):
+            if name == "docs":
+                directory.rename(self.root / "saved")
+                directory.symlink_to(self.home)
+            return original_open(name, flags, **kwargs)
+
+        with mock.patch("os.open", side_effect=replace), self.assertRaises(OSError):
+            safe_path(self.root, "docs/new.md")
+        self.assertTrue(directory.is_symlink())
+
+    def test_pending_writer_is_rechecked_on_resume(self):
+        self.define(task("pause", "hang"), task("writer", "write", "docs/new.md"))
+        proc = self.background("--allow-write")
+        child = self.wait_event("child")
+        self.call("cancel", "test")
+        proc.communicate(timeout=12)
+        self.gone(child["child"])
+        before = self.events()
+        (self.root / "docs").symlink_to(self.home)
+        self.assertIn("symlink", self.execute("--allow-write", action="resume", code=2))
+        self.assertEqual(self.events(), before)
+        self.assertEqual(self.call("status", "test", code=1)["counts"], {"cancelled": 1, "pending": 1})
+        self.assertFalse((self.folder / "trees/writer").exists())
+
+    def test_korean_paths_and_unrelated_link(self):
+        filename = "문서/사용 안내.md"
+        (self.root / "참조").symlink_to("문서")
+        (self.root / "문서").mkdir()
+        (self.root / filename).write_text("원본\n")
+        self.git("add", "--", "문서", "참조")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "docs")
+        self.assert_unsafe_scope(task("alias", "write", "참조/사용 안내.md"))
+        self.define(task("docs", "write", filename))
+        self.assertFalse(self.call("check", self.plan)["authorized"])
+        self.assertFalse(self.events())
+        result = self.execute("--allow-write")
+        self.assertEqual(result["tasks"]["docs"]["changes"], [filename])
+        self.assertEqual((self.root / filename).read_text(), "원본\n")
+        self.call("apply", "test", "docs", "--confirm")
+        self.assertEqual((self.root / filename).read_text(), "edited docs\n")
+        self.call("cleanup", "test", "docs", "--confirm")
+
+    def test_link_replaces_destination_after_review(self):
+        self.define(task("docs", "write", "docs/new.md"))
+        result = self.execute("--allow-write")
+        tree = Path(result["tasks"]["docs"]["worktree"])
+        (self.root / "docs").symlink_to(self.home)
+        self.assertIn("symlink", self.call("apply", "test", "docs", "--confirm", code=2))
+        self.assertFalse((self.home / "new.md").exists())
+        self.assertEqual((tree / "docs/new.md").read_text(), "edited docs\n")
+        self.assertTrue((self.folder / "docs.patch").exists())
+        self.assertIn("symlink", self.call("cleanup", "test", "docs", "--confirm", code=2))
+        self.assertTrue(tree.exists())
+
+    def redirect_after_git(self, command, option):
+        wrapper = self.home / "git"
+        wrapper.write_text("""#!/usr/bin/env python3
+import os, subprocess, sys
+from pathlib import Path
+git = os.environ["REAL_GIT"]
+if os.environ["COMMAND"] in sys.argv and os.environ["OPTION"] in sys.argv:
+    subprocess.run([git, *sys.argv[1:]], check=True)
+    Path("docs").symlink_to(Path.home())
+    sys.exit(0)
+if "apply" in sys.argv:
+    (Path.home() / "unexpected-apply").touch()
+os.execv(git, [git, *sys.argv[1:]])
+""")
+        wrapper.chmod(0o700)
+        return dict(self.env, REAL_GIT=shutil.which("git"), COMMAND=command, OPTION=option)
+
+    def test_link_appearing_during_checkout_prevents_turn(self):
+        self.define(task("docs", "write", "docs/new.md"))
+        result = self.execute("--allow-write", code=1, env=self.redirect_after_git("worktree", "add"))
+        row = result["tasks"]["docs"]
+        self.assertIn("symlink", row["handoff"])
+        self.assertTrue(Path(row["worktree"]).is_dir())
+        self.assertFalse(self.events("start"))
+        self.assertFalse((self.home / "new.md").exists())
+
+    def test_link_replaces_destination_after_git_apply_check(self):
+        self.define(task("docs", "write", "docs/new.md"))
+        result = self.execute("--allow-write")
+        tree = Path(result["tasks"]["docs"]["worktree"])
+        error = self.call("apply", "test", "docs", "--confirm", code=2,
+                          env=self.redirect_after_git("apply", "--check"))
+        self.assertIn("symlink", error)
+        self.assertFalse((self.home / "unexpected-apply").exists())
+        self.assertFalse((self.home / "new.md").exists())
+        self.assertEqual((tree / "docs/new.md").read_text(), "edited docs\n")
+        (self.home / "git").unlink()
+        self.assertEqual(self.call("status", "test", code=1)["tasks"]["docs"]["transfer"], "applying")
+
+    def test_protected_location(self):
         self.define(task("one"))
         env = dict(self.env, XDG_STATE_HOME=str(self.root / "state"))
         self.assertIn("outside", self.execute(code=2, env=env))

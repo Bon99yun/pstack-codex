@@ -2,7 +2,7 @@
 # requires-python = ">=3.9"
 # dependencies = ["websockets==15.0.1", "jsonschema==4.25.1", "psutil==7.1.3", "tomli==2.2.1; python_version < '3.11'"]
 # ///
-"""Install into an isolated HOME. Real CLI with local Responses by default, opt-in live turns."""
+"""Install into an isolated HOME. All model responses come from a loopback fixture."""
 
 import argparse
 import json
@@ -48,11 +48,13 @@ class Project:
         self.plan = folder / "plan.json"
         print("installed and discovered", installed["version"], flush=True)
 
-    def run(self, *cmd, code=0):
+    def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180)
         if r.returncode != code:
-            # Never include raw CLI/HTTP output or auth in failures.
+            # Never include raw CLI/HTTP output in failures.
             raise RuntimeError(f"{Path(cmd[0]).name} exited {r.returncode}, expected {code}")
+        if error is not None:
+            assert error in r.stderr, "unexpected refusal"
         return r.stdout
 
     def cli(self, *args, code=0):
@@ -62,7 +64,6 @@ class Project:
         self.plan.write_text(json.dumps(dict(id=name, tasks=tasks, **opts)))
 
     def uninstall(self):
-        (self.codex / "auth.json").unlink(missing_ok=True)
         self.run("codex", "plugin", "remove", PLUGIN)
         self.run(sys.executable, self.locator, code=1)
         self.run("codex", "plugin", "marketplace", "remove", "pstack-codex")
@@ -228,48 +229,74 @@ def check_native(project):
     project.config.write_text(project.trusted)
 
 
-def check_live(project, auth):
-    # Explicit opt-in. Never share the real home, sessions, config, project files or output.
-    target = project.codex / "auth.json"
-    with auth.open("rb") as source, target.open("xb") as out:
-        target.chmod(0o600)
-        shutil.copyfileobj(source, out)
-    try:
-        tasks = [dict(read(name), prompt=f"Read only the local file {name}.txt. Put its exact trimmed "
-                      "contents in summary and the filename in evidence. No other actions.")
-                 for name in ("left", "right")]
-        tasks.append(dict(id="write", role="implementer", write_paths=["demo.txt"],
-                          prompt="Use apply_patch to create only demo.txt with one line test-result. "
-                                 "Include demo.txt in changed_paths and cite the change. No other actions."))
-        project.define("live", tasks, max_parallel=2, timeout_seconds=120)
+def check_paths(project):
+    docs, link = project.root / "docs", project.root / "manual"
+    docs.mkdir()
+    (docs / "index.md").write_text("fixture\n")
+    link.symlink_to("docs")
+    project.run("git", "add", "--", "docs/index.md", "manual")
+    project.run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                "commit", "-qm", "path fixture")
+    plan = json.loads((project.cache / "examples/edit.json").read_bytes())
+    for task, name in zip(plan["tasks"], ("docs/index.md", "manual/index.md")):
+        task["write_paths"] = [name]
+    project.plan.write_text(json.dumps(plan))
+    name = "docs/사용 안내.md"
+
+    def respond(body):
+        # The real CLI executes its patch tool, but only this fixed fixture supplies calls.
+        if len(requests) == 1:
+            patch = f"*** Begin Patch\n*** Add File: {name}\n+기록\n*** End Patch"
+            return dict(type="custom_tool_call", namespace="functions", name="exec",
+                        id="edit", call_id="edit", input=f"text(await tools.apply_patch({json.dumps(patch)}))")
+        return json.dumps(dict(task_id="edit", status="PASS", summary="fixture", evidence=["patch"],
+                               changed_paths=[name], handoff=""))
+
+    with capture(respond) as (requests, number):
+        project.config.write_text(provider(project, number))
+        for masked in (False, True):
+            if masked:
+                link.unlink()
+                project.run("git", "add", "-u", "--", "manual")
+            project.run(sys.executable, project.entry, "check", project.plan, code=2, error="symlink")
+            project.run(sys.executable, project.entry, "run", project.plan, "--delegate", "--allow-write",
+                        code=2, error="symlink")
+            assert not requests
+        link.symlink_to("docs")
+        project.run("git", "add", "--", "manual")
+        project.define("paths", [dict(id="edit", role="writer", write_paths=[name],
+                                      prompt="Create only the approved fixture file.")])
+        assert not project.cli("check", project.plan)["authorized"] and not requests
         result = project.cli("run", project.plan, "--delegate", "--allow-write")
-        rows = result["tasks"]
-        assert result["counts"] == {"succeeded": 3}
-        assert rows["left"]["result"]["summary"] == "copper-41"
-        assert rows["right"]["result"]["summary"] == "sky-89"
-        assert not (project.root / "demo.txt").exists()
-        assert (Path(rows["write"]["worktree"]) / "demo.txt").read_text().strip() == "test-result"
-        project.cli("apply", "live", "write", "--confirm")
-        assert (project.root / "demo.txt").read_text().strip() == "test-result"
-        project.cli("cleanup", "live", "write", "--confirm")
-        assert not Path(rows["write"]["worktree"]).exists()
-        print("live model", rows["left"]["attempts"][0]["model"],
-              "two exact file reads, one isolated edit, explicit apply and cleanup passed", flush=True)
-    finally:
-        target.unlink(missing_ok=True)
+        tree = Path(result["tasks"]["edit"]["worktree"])
+        assert len(requests) == 2 and brief(requests[0])["task_id"] == "edit"
+        assert (tree / name).read_text() == "기록\n" and not (project.root / name).exists()
+        external = project.root.parent / "outside"
+        external.mkdir()
+        saved = docs.rename(project.root / "saved-docs")
+        docs.symlink_to(external)
+        project.run(sys.executable, project.entry, "apply", "paths", "edit", "--confirm",
+                    code=2, error="symlink")
+        assert not list(external.iterdir()) and tree.exists()
+        docs.unlink()
+        saved.rename(docs)
+        project.cli("apply", "paths", "edit", "--confirm")
+        assert (project.root / name).read_text() == "기록\n"
+        project.cli("cleanup", "paths", "edit", "--confirm")
+        assert not tree.exists()
+    print("symlink aliases blocked before requests, Korean edit, redirected apply refusal and cleanup passed",
+          flush=True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--live-auth", type=Path, help="explicitly enable real model use with this auth.json")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)
         try:
             check_native(project)
-            if options.live_auth:
-                check_live(project, options.live_auth)
+            check_paths(project)
         finally:
             project.uninstall()

@@ -46,7 +46,7 @@ def host(info, root):
 def dispatch(args):
     from pstack_agents import activate
     from pstack_contract import PLUGIN, ROOT, ROLES, plan_from, read_json, routes
-    from pstack_git import exclusive, rev, saved_patch, transfer
+    from pstack_git import check_scopes, exclusive, rev, saved_patch, transfer
     from pstack_jobs import Run, cancel, live, load, location, report, save
     from pstack_rpc import validate_route
 
@@ -69,6 +69,7 @@ def dispatch(args):
         return info
     if action == "check":
         plan = plan_from(args.plan)
+        check_scopes(root, [p for task in plan["tasks"] for p in task["write_paths"]])
         return dict(id=plan["id"], tasks=[t["id"] for t in plan["tasks"]], authorized=False,
                     max_depth=plan["max_depth"], max_parallel=plan["max_parallel"])
     if action in ("run", "resume"):

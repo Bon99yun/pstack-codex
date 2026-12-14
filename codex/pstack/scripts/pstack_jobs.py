@@ -12,7 +12,7 @@ import time
 
 from pstack_contract import (PLUGIN, Refusal, atomic, digest, encode, identifier, mkdir, private,
                              read_json, require, result_from, role_file, task_route)
-from pstack_git import collect, create_tree, identity, safe_path
+from pstack_git import check_scopes, collect, create_tree, identity
 from pstack_protocol import supported
 from pstack_rpc import (Transient, Unreaped, check_policy, check_worker, inspect_host, server,
                         validate_route)
@@ -163,6 +163,7 @@ class Run:
         else:
             location(self.root, self.plan["id"], check_new=True)
             self.state = new_state(owner, self.plan)
+        pending_paths = []
         for task in self.plan["tasks"]:
             row = self.state["tasks"][task["id"]]
             if row["status"] == "running":
@@ -173,9 +174,9 @@ class Run:
                 row["status"] = "pending"
             if row["status"] != "pending":
                 continue
-            for name in task["write_paths"]:
-                safe_path(self.root, name)
+            pending_paths.extend(task["write_paths"])
             self.queue.put_nowait(task)
+        check_scopes(self.root, pending_paths, owner["base"])
         if self.queue.empty():
             if self.state["active"]:
                 self.state["active"] = None

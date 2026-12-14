@@ -7,7 +7,7 @@ from pathlib import Path
 import stat
 import subprocess
 
-from pstack_contract import Refusal, atomic, digest, owns, path_key, private, require
+from pstack_contract import Refusal, atomic, digest, folded_path, owns, path_key, private, require
 
 
 def git_environment():
@@ -53,15 +53,55 @@ def exclusive(root):
 
 def safe_path(root, name):
     path_key(name)
-    target = root / name
-    for part in (target, *target.parents):
-        if part == root:
-            break
-        require(not part.is_symlink(), "symlink in write scope")
-        if part.exists():
-            info = part.stat()
-            require(stat.S_ISDIR(info.st_mode) or (part == target and stat.S_ISREG(info.st_mode)
-                    and info.st_nlink == 1), "unsafe file in write scope")
+    # Even lstat("alias/file") follows alias. Inspect each component relative to
+    # its open parent, and never follow a replacement between stat and open.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open(root, flags)
+    try:
+        parts = name.split("/")
+        for index, part in enumerate(parts):
+            try:
+                info = os.stat(part, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                return  # New paths are allowed. Check them again before apply.
+            require(not stat.S_ISLNK(info.st_mode), "symlink in write scope")
+            if index == len(parts) - 1:
+                require(stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode)
+                        and info.st_nlink == 1), "unsafe file in write scope")
+                return info
+            require(stat.S_ISDIR(info.st_mode), "unsafe file in write scope")
+            child = os.open(part, flags, dir_fd=parent)
+            os.close(parent)
+            parent = child
+    finally:
+        os.close(parent)
+
+
+def check_link_modes(paths, entries):
+    # Both ls-files --stage and ls-tree start with the mode and put the
+    # unquoted path after a tab. Never inspect a blob or resolve a link target.
+    scopes = [folded_path(name) for name in paths]
+    for entry in entries.split(b"\0"):
+        if entry.startswith((b"120000 ", b"160000 ")):
+            link = folded_path(os.fsdecode(entry.split(b"\t", 1)[1]))
+            require(not any(link[:len(p)] == p or p[:len(link)] == link for p in scopes),
+                    "symlink or submodule in Git write scope")
+
+
+def check_checkout(root, paths):
+    if paths:
+        for name in paths:
+            safe_path(root, name)
+        # A pathspec for alias/file can omit a staged link named alias.
+        check_link_modes(paths, git(root, "ls-files", "--stage", "-z"))
+
+
+def check_scopes(root, paths, base=None):
+    if paths:
+        base = base or identity(root)["base"]
+        check_checkout(root, paths)
+        # Local edits can mask a link that detached workers would get from HEAD.
+        check_link_modes(paths, git(root, "ls-tree", "-rz", "--full-tree", base))
 
 
 def lines(raw):
@@ -89,6 +129,7 @@ def create_tree(root, tree, owner, row):
     info = identity(tree)
     row.update(git_dir=info["git_dir"], inode=info["inode"])
     check_tree(root, tree, owner, row)
+    check_checkout(root, row["write_paths"])  # The destination may have changed while queued.
     for name in row["write_paths"]:
         safe_path(tree, name)
     require(not dirty(tree), "new worktree is not clean")
@@ -120,9 +161,8 @@ def snapshot(tree, paths, selected=None):
             "ambiguous or oversized change set")
     for name in names:
         require(owns(paths, name), "worktree contains out-of-scope edits")
-        safe_path(tree, name)
-        file = tree / name
-        require(not file.exists() or file.is_file(), "directory or submodule change")
+        info = safe_path(tree, name)
+        require(info is None or stat.S_ISREG(info.st_mode), "directory or submodule change")
         mode = git(tree, "ls-files", "--stage", "-z", "--", name).split(b" ", 1)[0]
         require(mode in (b"", b"100644", b"100755"), "symlink or submodule change")
     patch = git(tree, "diff", *DIFF, "HEAD", "--", *spec)
@@ -155,23 +195,25 @@ def saved_patch(folder, row):
 
 def transfer(action, root, folder, state, row, save):
     """Keep a recoverable patch and refuse to overwrite even unstaged local changes."""
+    def check_destination():
+        require(identity(root) == state["owner"], "project or revision changed")
+        check_checkout(root, row.get("changes", []))
+
     tree = folder / "trees" / row["id"]
     check_tree(root, tree, state["owner"], row)
-    require(identity(root) == state["owner"], "project or revision changed")
+    check_destination()
     if action == "apply":
         require(row["status"] == "succeeded" and not row.get("transfer"),
                 "apply needs an unapplied PASS result")
         patch = saved_patch(folder, row)
         require(snapshot(tree, row["write_paths"]) == (row["changes"], patch),
                 "worktree changed after review")
-        for name in row["changes"]:
-            safe_path(root, name)
         require(not dirty(root, *row["changes"]), "local changes overlap the patch")
         git(root, "apply", "--check", "-", data=patch)
         row["transfer"] = "applying"
         save()
-        require(identity(root) == state["owner"] and not dirty(root, *row["changes"]),
-                "checkout changed during apply")
+        check_destination()
+        require(not dirty(root, *row["changes"]), "checkout changed during apply")
         git(root, "apply", "-", data=patch)
         row["transfer"] = "applied"
     else:
