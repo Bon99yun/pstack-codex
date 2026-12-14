@@ -74,8 +74,8 @@ def redact(line):
 
 def share(row, fields):
     # Never forward arbitrary tool output, assignments, raw prompts, paths or handoffs.
-    return dict(source=row["id"], role=row["role"], attempt=len(row["attempts"]),
-                records={k: [redact(s)[:240] for s in row["result"][k][:3]] for k in fields})
+    return {"source": row["id"], "role": row["role"], "attempt": len(row["attempts"]),
+            "records": {k: [redact(s)[:240] for s in row["result"][k][:3]] for k in fields}}
 
 
 def context(task, rows):

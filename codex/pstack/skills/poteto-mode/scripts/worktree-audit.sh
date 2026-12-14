@@ -13,6 +13,9 @@ if [[ -z "$base" ]]; then
     if git rev-parse --verify --quiet "$ref^{commit}" >/dev/null; then
       base="$ref"
       break
+    elif [[ $? -ne 1 ]]; then
+      echo "Could not check the local base" >&2
+      exit 2
     fi
   done
 fi
@@ -39,10 +42,17 @@ git worktree list --porcelain -z | while IFS= read -r -d '' record; do
   size=$(du -sh "$wt" | cut -f1)
   stamp=$(git -C "$wt" log -1 --format=%ct)
   merged=no
-  if git -C "$wt" merge-base --is-ancestor HEAD "$base"; then merged=yes; fi
+  if git -C "$wt" merge-base --is-ancestor HEAD "$base"; then
+    merged=yes
+  elif [[ $? -ne 1 ]]; then
+    merged='?'
+  fi
   dirty=clean
   if [[ -n "$changes" ]]; then dirty=dirty; fi
-  remote=$(git -C "$wt" rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null | tr '\t' '/' || echo unknown)
+  # Detached worktrees may have no upstream. Discard partial counts on failure.
+  if ! remote=$(git -C "$wt" rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null | tr '\t' '/'); then
+    remote=unknown
+  fi
   bucket=hold
   if [[ "$dirty" == clean && "$merged" == yes ]]; then bucket=review; fi
   printf '%s\t%sd\t%s\t%s\t%s\t%s\t%q\n' "$size" "$(((now-stamp)/86400))" "$merged" "$dirty" "$remote" "$bucket" "$wt"

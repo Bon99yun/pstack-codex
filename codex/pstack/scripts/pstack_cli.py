@@ -4,9 +4,9 @@ import argparse
 import asyncio
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
 
 from pstack_protocol import Refusal, capabilities, native_tools, require, supported
 
@@ -61,8 +61,8 @@ def host(info, root):
 
 def dispatch(args):
     from pstack_agents import activate
-    from pstack_contract import PLUGIN, ROOT, ROLES, plan_from, read_json, routes
-    from pstack_git import check_scopes, exclusive, rev, saved_patch, transfer
+    from pstack_contract import PLUGIN, ROLES, ROOT, plan_from, read_json, routes
+    from pstack_git import check_scopes, exclusive, project_root, saved_patch, transfer
     from pstack_jobs import Run, cancel, live, load, location, report, save
     from pstack_rpc import check_policy, validate_route
 
@@ -73,15 +73,12 @@ def dispatch(args):
     if action in ("doctor", "check", "status", "diff") or (action == "agents" and args.action == "status"):
         # These commands never run a worker or change the checkout. Preserve the caller's
         # relative plan path. A doctor probe must still reflect the caller's own config.
-        try:
-            root = Path(rev(root, "--show-toplevel")).resolve(strict=True)
-        except Refusal:
-            require(action == "doctor", "use a Git project")
+        root = project_root(root, optional=action == "doctor")
     if action == "doctor":
         cwd = Path.cwd().resolve()
-        installation = activate(root, "status", {})
+        installation = activate(root, "status", {}) if root else {"owned": [], "version": None}
         info.update(plugin=str(ROOT), plugin_version=PLUGIN["version"], roles=list(ROLES),
-                    cwd=str(cwd), git_root=str(root) if (root / ".git").exists() else None,
+                    cwd=str(cwd), git_root=str(root) if root else None,
                     project_agents=installation["owned"], agents_version=installation["version"],
                     native=native_tools(info["executable"], cwd, ROLES))
         if info["managed"]:
@@ -91,7 +88,7 @@ def dispatch(args):
             native = info["native"]
             effective = native["child_cap"] if native["available"] else None
             try:
-                check_policy(config, parent, dict(max_parallel=1, tasks=[]))
+                check_policy(config, parent, {"max_parallel": 1, "tasks": []})
             except Refusal:
                 effective = None
             if effective is not None:
@@ -103,13 +100,13 @@ def dispatch(args):
                         subagent_model=agents.get("default_subagent_model"),
                         subagent_effort=agents.get("default_subagent_reasoning_effort"),
                         role_defaults=parent["roleDefaults"])
-        info["ok"] = info["managed"] and info["close_agent"]
+        info["ok"] = info["managed"] and info["close_agent"] and "error" not in info["native"]
         return info
     if action == "check":
         plan = plan_from(args.plan)
         check_scopes(root, [p for task in plan["tasks"] for p in task["write_paths"]])
-        return dict(id=plan["id"], tasks=[t["id"] for t in plan["tasks"]], authorized=False, git_root=str(root),
-                    max_depth=plan["max_depth"], max_parallel=plan["max_parallel"])
+        return {"id": plan["id"], "tasks": [t["id"] for t in plan["tasks"]], "authorized": False, "git_root": str(root),
+                "max_depth": plan["max_depth"], "max_parallel": plan["max_parallel"]}
     if action in ("run", "resume"):
         plan = plan_from(args.plan)
         require(args.delegate, "delegation requires explicit user request and host permission, use --delegate")
@@ -123,7 +120,7 @@ def dispatch(args):
                       getattr(args, "retry_interrupted", False), args.allow_repair, getattr(args, "trust_test", None))
             return asyncio.run(job.run())
     if action == "agents":
-        require(Path(rev(root, "--show-toplevel")).resolve() == root,
+        require(project_root(root) == root,
                 'run at the Git project root: cd "$(git rev-parse --show-toplevel)"')
         require(not args.routes or args.action in ("install", "update"), "unexpected routes option")
         with exclusive(root):
@@ -157,7 +154,7 @@ def dispatch(args):
             from pstack_integration import publish
             publish(action, args.task_id, args.digest, root, folder, state, lambda: save(folder, state),
                     getattr(args, "with_project_agents", False))
-            return dict(id=state["id"], task_id=args.task_id, action=action, ok=True)
+            return {"id": state["id"], "task_id": args.task_id, "action": action, "ok": True}
         require(not args.digest and not getattr(args, "with_project_agents", False),
                 "digest and project agent exception are only for integrated plans")
         row = state["tasks"].get(args.task_id)
@@ -187,7 +184,7 @@ def main(legacy):
         print(f"Missing {exc.name}. Run the launcher with uv run --no-project --script.", file=sys.stderr)
         return 2
     except (Refusal, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, subprocess.SubprocessError,
-            asyncio.TimeoutError) as exc:
+            asyncio.exceptions.TimeoutError) as exc:
         error = str(exc) if isinstance(exc, Refusal) else f"{type(exc).__name__}: check CLI, files and permissions"
         print(json.dumps({"error": error, "delegation_fallback": "work directly in sequence if safe"}),
               file=sys.stderr)

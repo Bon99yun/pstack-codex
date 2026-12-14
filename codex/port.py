@@ -20,12 +20,13 @@ NATIVE = {
     "skills/poteto-mode/scripts/watch-pr/watch-pr", "skills/poteto-mode/scripts/watch-pr/start.ts",
     "skills/no-comments/references/comment-sicko.md", "skills/show-me-your-work/scripts/log.sh",
 }
-NATIVE_BOOKS = """autonomous-run autopilot-full autopilot-stack babysit
-opening-a-pr pause-safely session-pickup shipping worktree-cleanup""".split()
+NATIVE_BOOKS = ("autonomous-run", "autopilot-full", "autopilot-stack", "babysit",
+                "opening-a-pr", "pause-safely", "session-pickup", "shipping", "worktree-cleanup")
 NATIVE.update(f"skills/poteto-mode/playbooks/{name}.md" for name in NATIVE_BOOKS)
 NATIVE.update(f"agents/pstack-{role}.toml" for role in
-              "explorer implementer reviewer verifier writer experimenter comment-sicko".split())
-NATIVE.update(f"scripts/pstack_{module}.py" for module in "agents cli contract flow git guard integration jobs protocol rpc usage".split())
+              ("explorer", "implementer", "reviewer", "verifier", "writer", "experimenter", "comment-sicko"))
+NATIVE.update(f"scripts/pstack_{module}.py" for module in
+              ("agents", "cli", "contract", "flow", "git", "guard", "integration", "jobs", "protocol", "rpc", "usage"))
 NATIVE.update({"RUNS.md", "examples/inspect.json", "examples/edit.json", "examples/pipeline.json", "schemas/result.json", "scripts/locate.py"})
 
 DESCRIPTIONS = {
@@ -245,8 +246,8 @@ def normalize(key, text, names):
     for anchor, replacement in EDITS.get(key, []):
         if text.count(anchor) != 1:
             raise ValueError(f"Review upstream change in {key}: {anchor}")
-        text = re.sub(re.escape(anchor) + ".*", lambda _: replacement, text)
-    text = re.sub(r"(?<![\w./])/(%s)(?![\w/-])" % "|".join(names), r"$pstack:\1", text)
+        text = re.sub(re.escape(anchor) + ".*", lambda _, value=replacement: value, text)
+    text = re.sub(r"(?<![\w./])/({})(?![\w/-])".format("|".join(names)), r"$pstack:\1", text)
     text = re.sub(r"Parse large artifacts in a subagent.*", "Filter large traces locally and retain only cited excerpts.", text)
     text = re.sub(r"Drive a long or stubborn hunt .*? command\.", "Bound retries by a concrete stop condition.", text)
     text = re.sub(r"Run \*\*Opening a PR\*\*.*", "Only if requested, follow **Opening a PR**.", text)

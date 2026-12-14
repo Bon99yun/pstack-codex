@@ -1,10 +1,10 @@
 """Standard-library checks shared with the original WebSocket launcher."""
 
 import json
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from pathlib import Path
 
 
 class Refusal(Exception):
@@ -28,8 +28,8 @@ def capabilities():
 
     def cli(*args):
         reply = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, capture_output=True,
-                               text=True, timeout=20)
-        require(not reply.returncode, "Codex help or experimental schema generation failed")
+                               text=True, timeout=20, check=False)
+        require(not reply.returncode, "Codex version, help or experimental schema generation failed")
         return reply.stdout
 
     version = cli("--version").strip()
@@ -56,8 +56,8 @@ def capabilities():
                  and {"thread/start", "thread/loaded/list", "thread/read", "thread/unsubscribe"} <= rpc
                  and {"thread/closed", "turn/started", "turn/completed"} <= events
                  and "item/tool/call" in methods("ServerRequest"))
-    return dict(token_usage="thread/tokenUsage/updated" in events, executable=exe, version=version, managed=managed, close_agent=close,
-                exec_output_schema="--output-schema" in execute)
+    return {"token_usage": "thread/tokenUsage/updated" in events, "executable": exe, "version": version,
+            "managed": managed, "close_agent": close, "exec_output_schema": "--output-schema" in execute}
 
 
 def native_tools(exe, cwd, roles):
@@ -66,11 +66,13 @@ def native_tools(exe, cwd, roles):
     """
     import re
 
-    result = dict(available=False, tools=[], slots=None, child_cap=None, roles=[],
-                  model_listing=False, native_close=False)
+    result = {"available": False, "tools": [], "slots": None, "child_cap": None, "roles": [],
+              "model_listing": False, "native_close": False}
     probe = subprocess.run([exe, "debug", "prompt-input"], cwd=cwd, stdin=subprocess.DEVNULL,
-                           capture_output=True, timeout=20)
+                           capture_output=True, timeout=20, check=False)
     if probe.returncode:
+        # Never trust partial output or expose the prompt or stderr on failure.
+        result["error"] = "Codex debug prompt-input failed"
         return result
     entries = json.loads(probe.stdout)
     namespaces = [ns for item in entries if item.get("type") == "additional_tools"

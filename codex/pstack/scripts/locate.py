@@ -2,10 +2,10 @@
 
 import argparse
 import json
-from pathlib import Path
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 
 def find(skill_name="swarm"):
@@ -33,12 +33,13 @@ def find(skill_name="swarm"):
             data, = call("skills/list", {"cwds": [str(Path.cwd())], "forceReload": True}, 2)["data"]
             skill, = [s for s in data["skills"] if s.get("pluginId") == "pstack@pstack-codex"
                       and s.get("enabled") and s["name"] == "pstack:" + skill_name]
+            # A complete JSON reply can precede a failed exit. Finish stdio first.
+            proc.communicate(timeout=3)
+            if proc.returncode:
+                raise ValueError
         finally:
             timer.cancel()
-            proc.terminate()
-            try:
-                proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
+            if proc.poll() is None:
                 proc.kill()
     path = Path(skill["path"])
     if not path.is_absolute() or not path.is_file() or path.resolve(strict=True) != path:

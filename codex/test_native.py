@@ -7,13 +7,13 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 from verify import PLUGIN, capture, check_injection, check_server, invoke, port
 
@@ -27,8 +27,8 @@ class Project:
         home.mkdir()
         (folder / 'tmp').mkdir()
         self.codex.mkdir(mode=0o700, parents=True)
-        self.env = dict(HOME=str(home), CODEX_HOME=str(self.codex), TMPDIR=str(folder / "tmp"), PATH=os.environ["PATH"],
-                        GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+        self.env = {"HOME": str(home), "CODEX_HOME": str(self.codex), "TMPDIR": str(folder / "tmp"), "PATH": os.environ["PATH"],
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
         self.run("git", "init", "-q")
         for side, token in (("left", "copper-41"), ("right", "sky-89")):
             (self.root / f"{side}.txt").write_text(token + "\n")
@@ -54,7 +54,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.5"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.6"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -65,27 +65,27 @@ class Project:
         print("installed and discovered", installed["version"], flush=True)
 
     def previous(self, folder):
-        # Only the known local .5 tree. Replace the test marketplace in place.
+        # Only the known local .6 tree. Replace the test marketplace in place.
         source = folder / "market"
         source.mkdir()
         archive = subprocess.check_output(
-            ["git", "archive", "a944c6ab3cd006eac74c8516ca226e33f109ce30",
+            ["git", "archive", "7e71fa4128bb81cb116bd39a417ae0392dc39dcf",
              ".agents/plugins/marketplace.json", "codex/pstack"], cwd=port.HERE.parent, env=self.env)
         subprocess.run(["tar", "-xf", "-"], input=archive, cwd=source, env=self.env, check=True)
         self.run("codex", "plugin", "marketplace", "add", source)
         old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
         old_path = Path(old["installedPath"]).resolve()
-        assert old["version"] == "0.15.51-codex.5" and old_path.is_relative_to(self.codex)
+        assert old["version"] == "0.15.51-codex.6" and old_path.is_relative_to(self.codex)
         check_server(self.root, self.env, old_path)
         self.run(sys.executable, old_path / "scripts/pstack_codex.py", "agents", "install")
         shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
         self.run("codex", "plugin", "remove", PLUGIN)
         assert not old_path.exists()
-        print("isolated .5 installation and local marketplace refresh passed", flush=True)
+        print("isolated .6 installation and local marketplace refresh passed", flush=True)
 
     def run(self, *cmd, code=0, error=None):
-        r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180)
+        r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
         if r.returncode != code:
             # Never include raw CLI/HTTP output in failures.
             raise RuntimeError(f"{Path(cmd[0]).name} exited {r.returncode}, expected {code}")
@@ -118,14 +118,14 @@ def brief(request):
 
 
 def read(name):
-    return dict(id=name, role="explorer", prompt=f"Read only {name}.txt and report the trimmed value.")
+    return {"id": name, "role": "explorer", "prompt": f"Read only {name}.txt and report the trimmed value."}
 
 
 def close_tool(number, target):
     # This dynamic tool is exposed inside Code Mode on 0.177.4.
     code = "text(await tools.pstack__close_agent(" + json.dumps({"target": target}) + "))"
-    return dict(type="custom_tool_call", namespace="functions", name="exec",
-                id=f"f{number}", call_id=f"call{number}", input=code)
+    return {"type": "custom_tool_call", "namespace": "functions", "name": "exec",
+            "id": f"f{number}", "call_id": f"call{number}", "input": code}
 
 
 def check_native_child(project, route=None):
@@ -142,8 +142,8 @@ def check_native_child(project, route=None):
         number = len(turns)
 
         def tool(namespace, name, **args):
-            return dict(type="function_call", namespace=namespace, name=name,
-                        id=f"f{number}", call_id=f"call{number}", arguments=json.dumps(args))
+            return {"type": "function_call", "namespace": namespace, "name": name,
+                    "id": f"f{number}", "call_id": f"call{number}", "arguments": json.dumps(args)}
 
         if number == 1:
             return tool("collaboration", "spawn_agent", agent_type="pstack-explorer", fork_turns="none",
@@ -159,8 +159,7 @@ def check_native_child(project, route=None):
         result = subprocess.run([sys.executable, project.entry, "--exec", "--trace",
                                  "Delegate one test to pstack-explorer, collect its reply and close it."],
                                 cwd=project.root, env=project.env, text=True, timeout=45,
-                                stdin=subprocess.DEVNULL, capture_output=True)
-        assert result.returncode == 0
+                                stdin=subprocess.DEVNULL, capture_output=True, check=True)
         events = [json.loads(line) for line in result.stderr.splitlines() if line.startswith('{"event":')]
         assert len(children) == 1
         tools = {ns["name"]: {t["name"]: t for t in ns["tools"]} for msg in turns[0]["input"]
@@ -205,8 +204,8 @@ def check_interrupt(project):
         i = len(calls)
 
         def tool(name, ns="collaboration", **args):
-            return dict(type="function_call", namespace=ns, name=name, id=f"f{i}", call_id=f"c{i}",
-                        arguments=json.dumps(args))
+            return {"type": "function_call", "namespace": ns, "name": name, "id": f"f{i}", "call_id": f"c{i}",
+                    "arguments": json.dumps(args)}
 
         if i == 1:
             return tool("spawn_agent", agent_type="pstack-explorer", fork_turns="none",
@@ -225,11 +224,11 @@ def check_interrupt(project):
     with capture(respond) as (_, number):
         project.config.write_text(provider(project, number))
         try:
-            result = subprocess.run([sys.executable, project.entry, "--exec", "--trace",
-                                     "Delegate to pstack-explorer, interrupt, check and release it."],
-                                    cwd=project.root, env=project.env, text=True, timeout=45,
-                                    stdin=subprocess.DEVNULL, capture_output=True)
-            assert started.is_set() and not result.returncode
+            subprocess.run([sys.executable, project.entry, "--exec", "--trace",
+                            "Delegate to pstack-explorer, interrupt, check and release it."],
+                           cwd=project.root, env=project.env, text=True, timeout=45,
+                           stdin=subprocess.DEVNULL, capture_output=True, check=True)
+            assert started.is_set()
             outputs = [json.loads(item["output"]) for item in calls[-1]["input"]
                        if item["type"] == "function_call_output"]
             assert outputs[0]["task_name"] == "/root/stop"
@@ -259,8 +258,8 @@ def check_native(project):
     def denied(_):
         if len(requests) == 1:
             patch = "*** Begin Patch\n*** Add File: forbidden.txt\n+fixture\n*** End Patch"
-            return dict(type="custom_tool_call", namespace="functions", name="exec",
-                        id="denied", call_id="denied", input=f"text(await tools.apply_patch({json.dumps(patch)}))")
+            return {"type": "custom_tool_call", "namespace": "functions", "name": "exec",
+                    "id": "denied", "call_id": "denied", "input": f"text(await tools.apply_patch({json.dumps(patch)}))"}
         return "fixture"
 
     with capture(denied) as (requests, number):
@@ -296,6 +295,30 @@ def check_native(project):
     assert sorted(native["roles"]) == [Path(x).stem for x in installed]
     assert native["available"] and native["model_listing"] and not native["native_close"]
     assert current["parallel_limit"] == native["slots"] - 1
+    # Even a complete, genuine tool inventory must be discarded on command failure.
+    with tempfile.TemporaryDirectory(dir=project.root.parent) as tools:
+        proxy = Path(tools) / "codex"
+        proxy.write_text("""#!/bin/sh
+if [ "$1" = debug ] && [ "$2" = prompt-input ]; then
+    "$REAL_CODEX" "$@" || exit 18
+    : > "$0.probed"
+    echo fixture-private-diagnostic >&2
+    exit 17
+fi
+exec "$REAL_CODEX" "$@"
+""")
+        proxy.chmod(0o700)
+        previous = project.env
+        try:
+            project.env = dict(previous, REAL_CODEX=current["executable"], PATH=tools + os.pathsep + previous["PATH"])
+            failure = project.cli("doctor", code=1)
+            assert proxy.with_suffix(".probed").is_file()
+            assert "prompt-input failed" in failure["native"]["error"]
+            assert not failure["ok"] and not failure["native"]["tools"] and not failure["native"]["roles"]
+            assert failure["parallel_limit"] is None and "fixture-private-diagnostic" not in json.dumps(failure)
+        finally:
+            project.env = previous
+        print("failed debug prompt-input discarded the real tool list", flush=True)
     nested = project.root / "하위 폴더"
     nested.mkdir()
     (project.root / "AGENTS.md").write_text("Root marker root-guidance.\n")
@@ -318,7 +341,7 @@ def check_native(project):
     check_interrupt(project)
     model, efforts = next((name, modes) for name, modes in current["models"].items()
                           if name != current["model"] and modes)
-    route = dict(model=model, effort=efforts[0])
+    route = {"model": model, "effort": efforts[0]}
     project.plan.write_text(json.dumps({"explorer": route}))
     project.cli("agents", "update", "--routes", project.plan)
     check_native_child(project, route)
@@ -347,8 +370,8 @@ def check_native(project):
         if name == "cancelled":
             started.set()
             release.wait(20)
-        return json.dumps(dict(task_id=name, status="PASS", summary="fixture", evidence=["fixture"],
-                               changed_paths=[], handoff=""))
+        return json.dumps({"task_id": name, "status": "PASS", "summary": "fixture", "evidence": ["fixture"],
+                           "changed_paths": [], "handoff": ""})
 
     with capture(respond) as (requests, number):
         project.define("blocked", [read("blocked")], max_parallel=2)
@@ -436,11 +459,11 @@ class Pair(unittest.TestCase):
             old = "new-left" if key[1] else ("copper-41" if name == "left" else "sky-89")
             new = "fixed-left" if key[1] else "new-" + name
             patch = f"*** Begin Patch\n*** Update File: {name}.txt\n@@\n-{old}\n+{new}\n*** End Patch"
-            return dict(type="custom_tool_call", namespace="functions", name="exec", id="write",
-                        call_id="write", input=f"text(await tools.apply_patch({json.dumps(patch)}))")
-        return json.dumps(dict(task_id=name, status="PASS", findings=[], decisions=["pair"],
-                               summary="fixture", evidence=["fixture"],
-                               changed_paths=task["write_paths"], handoff=""))
+            return {"type": "custom_tool_call", "namespace": "functions", "name": "exec", "id": "write",
+                    "call_id": "write", "input": f"text(await tools.apply_patch({json.dumps(patch)}))"}
+        return json.dumps({"task_id": name, "status": "PASS", "findings": [], "decisions": ["pair"],
+                           "summary": "fixture", "evidence": ["fixture"],
+                           "changed_paths": task["write_paths"], "handoff": ""})
 
     with capture(respond) as (requests, number):
         project.config.write_text(provider(project, number))
@@ -448,13 +471,13 @@ class Pair(unittest.TestCase):
         assert info["token_usage"]
         project.define("pair", [
             read("design"),
-            *[dict(id=n, role="implementer", prompt="Edit your file", write_paths=[n + ".txt"],
-                   depends_on=["design"], inputs={"design": ["decisions"]}) for n in ("left", "right")],
-            dict(id="review", role="reviewer", prompt="Review both", depends_on=["left", "right"]),
-            dict(id="verify", role="verifier", prompt="Check the pair", depends_on=["review"])],
+            *[{"id": n, "role": "implementer", "prompt": "Edit your file", "write_paths": [n + ".txt"],
+               "depends_on": ["design"], "inputs": {"design": ["decisions"]}} for n in ("left", "right")],
+            {"id": "review", "role": "reviewer", "prompt": "Review both", "depends_on": ["left", "right"]},
+            {"id": "verify", "role": "verifier", "prompt": "Check the pair", "depends_on": ["review"]}],
             max_parallel=2, budget={"tokens": 400, "usd_micros": 500},
-            prices={info["model"]: dict(input=1000000, cached=500000, output=2000000)},
-            integration=dict(test="test_pair.py", repair=dict(writer="left", limit=1, on="@test")))
+            prices={info["model"]: {"input": 1000000, "cached": 500000, "output": 2000000}},
+            integration={"test": "test_pair.py", "repair": {"writer": "left", "limit": 1, "on": "@test"}})
         flags = (project.plan, "--delegate", "--allow-write", "--allow-repair")
         first = project.cli("run", *flags, code=1)
         assert first["bundle"]["status"] == "awaiting_approval", first["bundle"]
@@ -506,10 +529,10 @@ def check_paths(project):
         # The real CLI executes its patch tool, but only this fixed fixture supplies calls.
         if len(requests) == 1:
             patch = f"*** Begin Patch\n*** Add File: {name}\n+기록\n*** End Patch"
-            return dict(type="custom_tool_call", namespace="functions", name="exec",
-                        id="edit", call_id="edit", input=f"text(await tools.apply_patch({json.dumps(patch)}))")
-        return json.dumps(dict(task_id="edit", status="PASS", summary="fixture", evidence=["patch"],
-                               changed_paths=[name], handoff=""))
+            return {"type": "custom_tool_call", "namespace": "functions", "name": "exec",
+                    "id": "edit", "call_id": "edit", "input": f"text(await tools.apply_patch({json.dumps(patch)}))"}
+        return json.dumps({"task_id": "edit", "status": "PASS", "summary": "fixture", "evidence": ["patch"],
+                           "changed_paths": [name], "handoff": ""})
 
     with capture(respond) as (requests, number):
         project.config.write_text(provider(project, number))
@@ -523,8 +546,8 @@ def check_paths(project):
             assert not requests
         link.symlink_to("docs")
         project.run("git", "add", "--", "manual")
-        project.define("paths", [dict(id="edit", role="writer", write_paths=[name],
-                                      prompt="Create only the approved fixture file.")])
+        project.define("paths", [{"id": "edit", "role": "writer", "write_paths": [name],
+                                  "prompt": "Create only the approved fixture file."}])
         assert not project.cli("check", project.plan)["authorized"] and not requests
         result = project.cli("run", project.plan, "--delegate", "--allow-write")
         tree = Path(result["tasks"]["edit"]["worktree"])
@@ -551,7 +574,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="start from the local .5 release")
+    parser.add_argument("--upgrade", action="store_true", help="start from the local .6 release")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

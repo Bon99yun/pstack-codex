@@ -1,9 +1,9 @@
 """Offline protocol tests. No Codex login, network, or WebSocket dependency required."""
 
 import json
-from pathlib import Path
 import runpy
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 launcher = runpy.run_path(str(Path(__file__).parent / "pstack/scripts/pstack_codex.py"))

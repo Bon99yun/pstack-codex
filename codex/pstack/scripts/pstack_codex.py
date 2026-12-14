@@ -8,10 +8,10 @@ import argparse
 import asyncio
 import json
 import os
-from pathlib import Path
 import sys
 import tempfile
 import uuid
+from pathlib import Path
 
 TOOL = {
     "type": "namespace",
@@ -164,7 +164,7 @@ class Bridge:
             success = True
         except Refused as error:
             result = {"error": str(error)}
-        except (asyncio.TimeoutError, KeyError, TypeError, ValueError):
+        except (asyncio.exceptions.TimeoutError, KeyError, TypeError, ValueError):
             result = {"error": "Unconfirmed close. Check server state before retrying"}
         if not success:
             self.life.record("refused", **result)
@@ -263,7 +263,7 @@ async def run(args):
 async def stop(process):
     try:
         await asyncio.wait_for(process.wait(), timeout=8)
-    except asyncio.TimeoutError:
+    except asyncio.exceptions.TimeoutError:
         process.kill()
         await process.wait()
 

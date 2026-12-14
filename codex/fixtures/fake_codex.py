@@ -3,11 +3,11 @@
 
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 ARGS = sys.argv[1:]
 HOME = Path(os.environ["HOME"])
@@ -46,10 +46,12 @@ if ARGS[:4] == ["sandbox", "-P", ":read-only", "--"]:
     assert os.environ["PATH"] == "/usr/bin:/bin" and os.environ["PSTACK_WORKER_DEPTH"] == "1"
     if ARGS[-1] == "test_wait.py":
         time.sleep(60)
-    sys.exit(0 if Path("left.txt").read_text().startswith("corrected") else 10)
+    if ARGS[-1] == "test_runner_error.py":
+        sys.exit(10)  # No verdict: the sandbox failed before starting unittest.
+    os.execv(ARGS[4], ARGS[4:])
 if ARGS == ["--version"]:
     print("codex-cli fixture")
-    sys.exit()
+    sys.exit(17 if MODE == "bad-version" else 0)
 if ARGS == ["debug", "prompt-input"]:
     tools = {"spawn_agent": {"required": ["task_name", "message"],
                              "properties": dict.fromkeys(("task_name", "message", "fork_turns"))},
@@ -59,16 +61,19 @@ if ARGS == ["debug", "prompt-input"]:
         del tools["wait_agent"]
     count = 2 if MODE == "few-slots" else 4
     text = f"<multi_agent_role>\nThere are {count} available concurrency slots, including you.\n</multi_agent_role>"
-    print(json.dumps([dict(type="additional_tools", role="developer", tools=[
-        dict(name="collaboration", tools=[dict(name=k, parameters=v) for k, v in tools.items()])]),
-        dict(role="developer", content=[dict(text=text if MODE != "unknown-slots" else "")])]))
+    print(json.dumps([{"type": "additional_tools", "role": "developer", "tools": [
+        {"name": "collaboration", "tools": [{"name": k, "parameters": v} for k, v in tools.items()]}]},
+        {"role": "developer", "content": [{"text": text if MODE != "unknown-slots" else ""}]}]))
+    if MODE == "bad-probe":
+        print("fixture-private-diagnostic", file=sys.stderr)
+        sys.exit(17)
     sys.exit()
 if "--help" in ARGS:
     print("--remote --output-schema --stdio --strict-config")
-    sys.exit()
+    sys.exit(17 if MODE == "bad-help" else 0)
 if "generate-json-schema" in ARGS:
     schema(Path(ARGS[ARGS.index("--out") + 1]))
-    sys.exit()
+    sys.exit(17 if MODE == "bad-schema" else 0)
 if "--stdio" not in ARGS:
     log("unexpected")
     sys.exit(55)
@@ -94,9 +99,9 @@ def turn(params):
     log("start", task=name, inputs=task.get("untrusted_sources", []), feedback=task.get("untrusted_feedback"))
 
     def usage(n, **overrides):
-        counts = dict(inputTokens=8 * n, outputTokens=2 * n, totalTokens=10 * n, cachedInputTokens=3 * n,
-                      reasoningOutputTokens=n)
-        event = dict(threadId=thread_id, turnId=turn_id, tokenUsage=dict(last=counts, total=counts))
+        counts = {"inputTokens": 8 * n, "outputTokens": 2 * n, "totalTokens": 10 * n, "cachedInputTokens": 3 * n,
+                  "reasoningOutputTokens": n}
+        event = {"threadId": thread_id, "turnId": turn_id, "tokenUsage": {"last": counts, "total": counts}}
         emit(method="thread/tokenUsage/updated", params={**event, **overrides})
 
     if action != "unknown":
@@ -149,7 +154,7 @@ def turn(params):
         emit(method="model/rerouted", params={"threadId": thread_id})
     if action == "nested":
         r = subprocess.run([sys.executable, os.environ["ENTRY"], "run", str(HOME / "plan"), "--delegate"],
-                           capture_output=True, timeout=4)
+                           capture_output=True, timeout=4, check=False)
         assert r.returncode == 2 and b"nested pstack" in r.stderr
     status = "completed"
     if action in ("fail", "write-fail"):
@@ -159,8 +164,8 @@ def turn(params):
         if not marker.exists():
             marker.touch()
             status = "failed"
-    result = dict(task_id=name, status="PASS", summary="done", evidence=["observed test"],
-                  changed_paths=changed, handoff="")
+    result = {"task_id": name, "status": "PASS", "summary": "done", "evidence": ["observed test"],
+              "changed_paths": changed, "handoff": ""}
     if action in ("issues", "blocked"):
         result.update(status=action.upper(), handoff="manual check")
     if action == "design":
@@ -211,9 +216,9 @@ for line in sys.stdin:
         reply(config={"agents": agents})
     elif method == "model/list":
         second = params.get("cursor") == "next"
-        entry = dict(model="other" if second else "default",
-                     defaultReasoningEffort="high" if second else "low",
-                     supportedReasoningEfforts=[{"reasoningEffort": "low"}, {"reasoningEffort": "high"}])
+        entry = {"model": "other" if second else "default",
+                 "defaultReasoningEffort": "high" if second else "low",
+                 "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]}
         reply(data=[entry], nextCursor=None if second else "next")
     elif method == "thread/start":
         assert params["ephemeral"] and params["allowProviderModelFallback"] is False
@@ -240,3 +245,5 @@ for line in sys.stdin:
         item = {"pluginId": "pstack@pstack-codex", "enabled": MODE != "disabled",
                 "path": os.environ["SKILL"], "name": "pstack:swarm"}
         reply(data=[{"skills": [item] * (2 if MODE == "ambiguous" else 1)}])
+        if MODE == "bad-exit":
+            sys.exit(17)

@@ -74,10 +74,10 @@ def totals(attempts, budget):
         remaining[key] = None if uncertain else max(0, limit - spent[key])
         if uncertain or spent[key] >= limit:
             stop = f"{key} budget " + ("unknown" if uncertain else "exhausted")
-    return dict(observed_tokens=tokens, tokens=None if unknown or active else tokens,
-                estimated_usd_micros=None if unknown or unpriced or active else cost,
-                known_estimate_usd_micros=cost, unknown_attempts=unknown,
-                unpriced_attempts=unpriced, in_flight=active, remaining=remaining, stop=stop)
+    return {"observed_tokens": tokens, "tokens": None if unknown or active else tokens,
+            "estimated_usd_micros": None if unknown or unpriced or active else cost,
+            "known_estimate_usd_micros": cost, "unknown_attempts": unknown,
+            "unpriced_attempts": unpriced, "in_flight": active, "remaining": remaining, "stop": stop}
 
 
 def usage_report(state):

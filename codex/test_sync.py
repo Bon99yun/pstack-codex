@@ -1,8 +1,8 @@
 """Offline source refresh regressions. Fixtures are data, even when they look executable."""
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import port
@@ -85,9 +85,9 @@ class Refresh(unittest.TestCase):
             sources.validate(["skills/FOO/n", "skills/foo/m"])
         for mode in (b"120000 blob", b"160000 commit"):
             entry = mode + b" hash 1\tskills/bro/link\0"
-            with patch.object(sync, "git", side_effect=[b"version", b"tree", entry]):
-                with self.assertRaises(ValueError):
-                    sync.read_tree(self.out, "HEAD")
+            fake_git = patch.object(sync, "git", side_effect=[b"version", b"tree", entry])
+            with fake_git, self.assertRaises(ValueError):
+                sync.read_tree(self.out, "HEAD")
 
     def test_hash_and_converter_drift(self):
         with self.assertRaises(ValueError):

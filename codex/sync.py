@@ -3,10 +3,10 @@ import argparse
 import difflib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import tempfile
+from pathlib import Path
 
 import port
 import sources
@@ -17,8 +17,8 @@ MIRROR = "https://github.com/backnotprop/pstack.git"
 
 
 def git(repo, *args, data=b""):
-    env = dict(PATH=os.environ["PATH"], HOME=str(repo.parent), GIT_CONFIG_NOSYSTEM="1",
-               GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1")
+    env = {"PATH": os.environ["PATH"], "HOME": str(repo.parent), "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
     return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=repo, env=env,
                           input=data, stdout=subprocess.PIPE, timeout=180, check=True).stdout
 
@@ -68,8 +68,8 @@ def download(url, ref, prefix=""):
 
 
 def lock_for(base, official, upstream, mirror):
-    return dict(official=sources.pin(base, *official), upstream=sources.pin(base, *upstream),
-                mirror=sources.pin(upstream[0], *mirror))
+    return {"official": sources.pin(base, *official), "upstream": sources.pin(base, *upstream),
+            "mirror": sources.pin(upstream[0], *mirror)}
 
 
 def diff(before, after):
@@ -102,9 +102,9 @@ def candidate(out, old_lock, lock, base):
     report = {"conflicts": conflicts, "sources": {}, "review": []}
     for key, before, after in zip(("official", "upstream", "mirror"), old, current):
         changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
-        report["sources"][key] = dict(version=lock[key]["version"], previous=old_lock[key]["version"],
-                                      revision=lock[key]["revision"], files=changed,
-                                      tree_changed=old_lock[key]["tree"] != lock[key]["tree"])
+        report["sources"][key] = {"version": lock[key]["version"], "previous": old_lock[key]["version"],
+                                  "revision": lock[key]["revision"], "files": changed,
+                                  "tree_changed": old_lock[key]["tree"] != lock[key]["tree"]}
         (out / f"{key}.diff").write_text("".join(diff(before, after)))
         for name in changed:
             if name in port.NATIVE or name not in after or name == "LICENSE":

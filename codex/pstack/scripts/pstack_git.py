@@ -1,13 +1,22 @@
 """Detached worktrees. Only an explicit apply may edit the owning checkout."""
 
-from contextlib import contextmanager
 import fcntl
 import os
-from pathlib import Path
 import stat
 import subprocess
+from contextlib import contextmanager
+from pathlib import Path
 
-from pstack_contract import Refusal, atomic, digest, folded_path, owns, path_key, private, require
+from pstack_contract import (
+    Refusal,
+    atomic,
+    digest,
+    folded_path,
+    owns,
+    path_key,
+    private,
+    require,
+)
 
 
 def git_environment():
@@ -16,11 +25,28 @@ def git_environment():
         "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_EXTERNAL_DIFF"}}
 
 
-def git(root, *args, data=None, codes=(0,)):
+def _git_result(root, *args, data=None):
     cmd = ["git", "--no-optional-locks", "--literal-pathspecs",
            "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args]
-    result = subprocess.run(cmd, cwd=root, input=data or b"", env=git_environment(),
-                            capture_output=True, timeout=90, check=False)
+    return subprocess.run(cmd, cwd=root, input=data or b"", env=git_environment(),
+                          capture_output=True, timeout=90, check=False)
+
+
+def project_root(cwd, optional=False):
+    result = _git_result(cwd, "rev-parse", "--show-toplevel")
+    # Doctor also works outside Git. Never silently treat a broken checkout as
+    # the project, or trust stdout from an unsuccessful rev-parse.
+    if optional and result.returncode == 128 and not any(
+            os.path.lexists(p / ".git") for p in (cwd, *cwd.parents)):
+        return None
+    require(result.returncode == 0, "git rev-parse failed, use a Git project")
+    root = Path(result.stdout.decode().rstrip("\n"))
+    require(root.is_absolute() and root.is_dir(), "invalid Git project root")
+    return root.resolve(strict=True)
+
+
+def git(root, *args, data=None, codes=(0,)):
+    result = _git_result(root, *args, data=data)
     require(result.returncode in codes, f"git {args[0]} refused or failed")
     return result.stdout
 
@@ -32,9 +58,9 @@ def rev(root, arg):
 def identity(root):
     require(Path(rev(root, "--show-toplevel")).resolve() == root, "run at the Git project root")
     info = root.stat()
-    return dict(root=str(root), inode=[info.st_dev, info.st_ino], uid=os.getuid(),
-                git_dir=rev(root, "--absolute-git-dir"), base=rev(root, "HEAD^{commit}"),
-                branch=git(root, "branch", "--show-current").decode().strip())
+    return {"root": str(root), "inode": [info.st_dev, info.st_ino], "uid": os.getuid(),
+            "git_dir": rev(root, "--absolute-git-dir"), "base": rev(root, "HEAD^{commit}"),
+            "branch": git(root, "branch", "--show-current").decode().strip()}
 
 
 @contextmanager

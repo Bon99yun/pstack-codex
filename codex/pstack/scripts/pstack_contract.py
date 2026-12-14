@@ -3,20 +3,19 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import stat
 import tempfile
 import unicodedata
+from pathlib import Path
 
 try:
     import tomllib
 except ImportError:  # Python 3.9 and 3.10
     import tomli as tomllib
 from jsonschema import Draft202012Validator
-
-from pstack_protocol import Refusal, require
 from pstack_flow import redact, validate_graph
+from pstack_protocol import Refusal, require
 from pstack_usage import validate_prices
 
 ROOT = Path(__file__).resolve().parents[1]

@@ -1,24 +1,52 @@
 """Bounded CLI runs with per-attempt recovery evidence. No prompt or transcript persistence."""
 
 import asyncio
-from collections import Counter
 import fcntl
 import os
-from pathlib import Path
 import secrets
 import signal
 import subprocess
 import time
+from collections import Counter
+from pathlib import Path
 
-from pstack_contract import (PLUGIN, ROLES, Refusal, atomic, digest, encode, identifier, mkdir, private,
-                             read_json, require, result_from, role_file, task_route)
-from pstack_git import check_scopes, collect, create_tree, identity
-from pstack_protocol import native_tools, supported
+from pstack_contract import (
+    PLUGIN,
+    ROLES,
+    Refusal,
+    atomic,
+    digest,
+    encode,
+    identifier,
+    mkdir,
+    private,
+    read_json,
+    require,
+    result_from,
+    role_file,
+    task_route,
+)
 from pstack_flow import context, explain, share
-from pstack_integration import assemble, checked_patch, new_bundle, run_test, verify, writers
+from pstack_git import check_scopes, collect, create_tree, identity
+from pstack_integration import (
+    assemble,
+    checked_patch,
+    new_bundle,
+    run_test,
+    verify,
+    writers,
+)
+from pstack_protocol import native_tools, supported
+from pstack_rpc import (
+    Transient,
+    Unreaped,
+    check_policy,
+    check_worker,
+    inspect_host,
+    server,
+    validate_route,
+)
 from pstack_usage import observe, totals, usage_report
-from pstack_rpc import (Transient, Unreaped, check_policy, check_worker, inspect_host, server,
-                        validate_route)
 
 
 def location(root, name, create=False, check_new=False):
@@ -43,12 +71,12 @@ def location(root, name, create=False, check_new=False):
 def new_state(owner, plan):
     rows = {}
     for task in plan["tasks"]:
-        rows[task["id"]] = dict(id=task["id"], role=task["role"], write_paths=task["write_paths"],
-                                route=task_route(plan, task), status="pending", attempts=[],
-                                depends_on=task["depends_on"], combined=task.get("combined", False))
-    return dict(format=1, version=PLUGIN["version"], id=plan["id"], owner=owner, tasks=rows,
-                plan_sha256=digest(encode(plan)), active=None, max_parallel=plan["max_parallel"],
-                budget=plan["budget"], integration=plan.get("integration"), history=[])
+        rows[task["id"]] = {"id": task["id"], "role": task["role"], "write_paths": task["write_paths"],
+                            "route": task_route(plan, task), "status": "pending", "attempts": [],
+                            "depends_on": task["depends_on"], "combined": task.get("combined", False)}
+    return {"format": 1, "version": PLUGIN["version"], "id": plan["id"], "owner": owner, "tasks": rows,
+            "plan_sha256": digest(encode(plan)), "active": None, "max_parallel": plan["max_parallel"],
+            "budget": plan["budget"], "integration": plan.get("integration"), "history": []}
 
 
 def save(folder, state):
@@ -128,8 +156,8 @@ def cancel(folder, state):
 
 def worker_prompt(task, base, rows, row):
     _, role = role_file(task["role"])
-    brief = dict(task_id=task["id"], base=base, role=role["name"], write_paths=task["write_paths"],
-                 assignment=task["prompt"])
+    brief = {"task_id": task["id"], "base": base, "role": role["name"], "write_paths": task["write_paths"],
+             "assignment": task["prompt"]}
     if task["inputs"]:
         brief["untrusted_sources"] = context(task, rows)
     if row.get("feedback"):
@@ -223,7 +251,7 @@ class Run:
         config, self.parent, models = await asyncio.wait_for(inspect_host(self.exe, self.root, self.lock), 25)
         check_policy(config, self.parent, self.plan)
         native = await asyncio.to_thread(native_tools, self.exe, self.root, ROLES)
-        require(native["available"], "no compatible native delegation tools, work directly in sequence")
+        require(native["available"], native.get("error", "no compatible native delegation tools, work directly in sequence"))
         require(native["child_cap"] is not None and self.plan["max_parallel"] <= native["child_cap"],
                 "host concurrency slots insufficient or unknown, check doctor")
         for route in self.plan["routes"].values():
@@ -355,7 +383,7 @@ class Run:
                 bundle.update(status="interrupted", handoff=str(exc))
                 self.state["unreaped"] = True
                 return
-            except (Refusal, OSError, subprocess.SubprocessError, asyncio.TimeoutError) as exc:
+            except (Refusal, OSError, subprocess.SubprocessError, asyncio.exceptions.TimeoutError) as exc:
                 bundle.update(status="failed", worktree=str(self.folder / "trees" / bundle["id"]),
                               handoff=str(exc) if isinstance(exc, Refusal) else "test timeout or integration I/O error")
                 return
@@ -370,7 +398,7 @@ class Run:
         if trigger == "@test":
             if bundle["status"] != "test_failed":
                 return False
-            feedback = dict(source="@test", module=config["test"], exit=bundle["test_exit"])
+            feedback = {"source": "@test", "module": config["test"], "exit": bundle["test_exit"]}
         else:
             review = self.rows[trigger]
             if (bundle["status"] not in ("ready", "tested") or review["status"] != "issues"
@@ -446,8 +474,8 @@ class Run:
             row.update(status="interrupted", handoff=str(exc))
             self.state["unreaped"] = True
             self.stop.set()
-        except (asyncio.TimeoutError, Transient) as exc:
-            timed_out = isinstance(exc, asyncio.TimeoutError)
+        except (asyncio.exceptions.TimeoutError, Transient) as exc:
+            timed_out = isinstance(exc, asyncio.exceptions.TimeoutError)
             row.update(status="timed_out" if timed_out else "failed",
                        handoff="turn timeout, inspect remaining work" if timed_out else str(exc))
             retry = task["idempotent"] and not task["write_paths"]

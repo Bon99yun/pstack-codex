@@ -6,7 +6,6 @@
 
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
@@ -14,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -21,8 +21,16 @@ SCRIPTS = HERE / "pstack/scripts"
 ENTRY = SCRIPTS / "pstack_codex.py"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
-from pstack_contract import Refusal, plan_from, result_from  # noqa: E402
-from pstack_git import safe_path  # noqa: E402
+
+
+def load_helpers():
+    from pstack_contract import Refusal, plan_from, result_from
+    from pstack_git import safe_path
+
+    return Refusal, plan_from, result_from, safe_path
+
+
+Refusal, plan_from, result_from, safe_path = load_helpers()
 
 
 def task(name, prompt="pass", path=None, **kw):
@@ -40,10 +48,10 @@ class Workflow(unittest.TestCase):
         executable = self.home / "codex"
         shutil.copyfile(HERE / "fixtures/fake_codex.py", executable)
         executable.chmod(0o700)
-        self.env = dict(HOME=str(self.home), CODEX_HOME=str(self.home / "codex-home"),
-                        PATH=str(self.home) + os.pathsep + os.environ["PATH"],
-                        GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0", ENTRY=str(ENTRY),
-                        SKILL=str(HERE / "pstack/skills/swarm/SKILL.md"))
+        self.env = {"HOME": str(self.home), "CODEX_HOME": str(self.home / "codex-home"),
+                    "PATH": str(self.home) + os.pathsep + os.environ["PATH"],
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "ENTRY": str(ENTRY),
+                    "SKILL": str(HERE / "pstack/skills/swarm/SKILL.md")}
         self.plan = self.home / "plan"
         self.folder = self.home / ".local/state/pstack-codex/test"
         self.cli = [sys.executable, str(ENTRY)]
@@ -58,7 +66,7 @@ class Workflow(unittest.TestCase):
 
     def call(self, *args, code=0, env=None, cwd=None, entry=None):
         r = subprocess.run([sys.executable, str(entry or ENTRY), *map(str, args)], capture_output=True,
-                           text=True, env=env or self.env, cwd=cwd or self.root, timeout=35)
+                           text=True, env=env or self.env, cwd=cwd or self.root, timeout=35, check=False)
         self.assertEqual(r.returncode, code, (args, r.stdout, r.stderr))
         if code == 2:
             return r.stderr
@@ -107,9 +115,9 @@ class Workflow(unittest.TestCase):
             time.sleep(0.05)
         self.fail(f"surviving process {pid}")
 
-    def add_module(self, name):
+    def add_module(self, name, source="# trusted fixture"):
         (self.root / "tests").mkdir(exist_ok=True)
-        (self.root / "tests" / name).write_text("# trusted fixture")
+        (self.root / "tests" / name).write_text(source)
         self.git("add", "tests")
         self.git("-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "tests")
 
@@ -118,7 +126,14 @@ class Workflow(unittest.TestCase):
         if test:
             config["test"] = test
             if test == "test_safe.py":
-                self.add_module(test)
+                self.add_module(test, """import unittest
+from pathlib import Path
+
+class ProjectTest(unittest.TestCase):
+    def test_repair(self):
+        print("ordinary test output")
+        self.assertTrue(Path("left.txt").read_text().startswith("corrected"))
+""")
         self.define(dict(task("verify", "verify", depends_on=["review"]), role="verifier"),
                     dict(task("review", review, depends_on=["right", "left"]), role="reviewer"),
                     task("left", "write", "left.txt", depends_on=["design"], inputs={"design": ["decisions"]}),
@@ -134,8 +149,8 @@ class Workflow(unittest.TestCase):
             self.define(*tasks)
             with self.assertRaises(Refusal):
                 plan_from(self.plan)
-        for opts in [dict(trigger="design"), dict(limit=3), dict(test="../tests/test_ok.py"),
-                     dict(test="test_a.py; rm"), dict(test=["python", "file"]), dict(budget={"tokens": True})]:
+        for opts in [{"trigger": "design"}, {"limit": 3}, {"test": "../tests/test_ok.py"},
+                     {"test": "test_a.py; rm"}, {"test": ["python", "file"]}, {"budget": {"tokens": True}}]:
             self.pipeline(**opts)
             with self.assertRaises(Refusal):
                 plan_from(self.plan)
@@ -155,8 +170,9 @@ class Workflow(unittest.TestCase):
         result = self.execute("--allow-write", code=1)
         self.assertEqual(result["tasks"]["review"]["status"], "issues")
         self.assertIn("--allow-repair", result["bundle"]["handoff"])
-        self.assertEqual([e["task"] for e in self.events("start")][0], "design")
-        self.assertEqual([e["task"] for e in self.events("start")][-1], "review")
+        starts = self.events("start")
+        self.assertEqual(starts[0]["task"], "design")
+        self.assertEqual(starts[-1]["task"], "review")
         self.assertNotIn("password=fixture", (self.folder / "checkpoint.json").read_text())
         self.call("apply", "test", "left", "--confirm", code=2)
         old = result["bundle"]
@@ -211,6 +227,39 @@ class Workflow(unittest.TestCase):
                   latest["bundle"]["digest"], code=2)
         self.assertFalse(self.git("status", "--porcelain"))
 
+    def assert_runner_error(self, name, source):
+        self.add_module(name, source)
+        self.define(task("left", "write", "left.txt"), integration={
+            "test": name, "repair": {"on": "@test", "writer": "left", "limit": 1}})
+        first = self.execute("--allow-write", code=1)["bundle"]
+        report = self.execute("--allow-write", "--allow-repair", "--trust-test", first["digest"],
+                              action="resume", code=1)
+        self.assertEqual(report["bundle"]["status"], "failed")
+        self.assertIn("runner failed", report["bundle"]["handoff"])
+        self.assertNotIn("test_exit", report["bundle"])
+        self.assertNotIn("passed_test", report["bundle"])
+        self.assertEqual(len(self.events("start")), 1)
+        self.assertFalse(report["history"])
+        self.call("apply", "test", "bundle-0", "--confirm", "--digest", first["digest"], code=2)
+        self.assertFalse(self.git("status", "--porcelain"))
+
+    def test_unittest_early_exit_is_not_success(self):
+        self.assert_runner_error("test_exit.py", "raise SystemExit(0)")
+
+    def test_unittest_exit_without_verdict_is_not_success(self):
+        self.assert_runner_error("test_exit.py", "import os; os._exit(0)")
+
+    def test_sandbox_exit_without_verdict_cannot_trigger_repair(self):
+        self.assert_runner_error("test_runner_error.py", "# never reached")
+
+    def test_skipped_suite_has_no_verdict(self):
+        self.assert_runner_error("test_skip.py", """import unittest
+class Example(unittest.TestCase):
+    @unittest.skip("fixture")
+    def test_skip(self):
+        pass
+""")
+
     def test_test_gate_refuses_tampering(self):
         self.pipeline(test="test_safe.py")
         first = self.execute("--allow-write", code=1)["bundle"]
@@ -234,6 +283,7 @@ class Workflow(unittest.TestCase):
                 break
         self.call("cancel", "test")
         data = json.loads(proc.communicate(timeout=12)[0])
+        self.assertEqual(proc.returncode, 1)
         self.assertEqual(data["bundle"]["status"], "cancelled")
         self.assertTrue(Path(first["worktree"]).exists())
         self.assertFalse(self.git("status", "--porcelain"))
@@ -430,7 +480,7 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
         info = self.call("doctor", env=dict(self.env, FAKE_MODE="subagent-default"))
         self.assertEqual(info["role_defaults"], {"model": "other", "reasoningEffort": "high"})
         for mode in ("extra-runtime", "reviewer"):
-            self.plan.write_text(json.dumps(dict(id=mode.replace("-", "_"), tasks=[task("read")])))
+            self.plan.write_text(json.dumps({"id": mode.replace("-", "_"), "tasks": [task("read")]}))
             result = self.execute(env=dict(self.env, FAKE_MODE=mode), code=1)
             self.assertEqual(result["counts"], {"failed": 1})
         self.assertFalse(self.events("start"))
@@ -764,9 +814,8 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
 
     def test_never_probe_descendants_through_a_link(self):
         (self.root / "outside").symlink_to(self.home)
-        with mock.patch("os.stat", wraps=os.stat) as probe:
-            with self.assertRaisesRegex(Refusal, "symlink"):
-                safe_path(self.root, "outside/project/left.txt")
+        with mock.patch("os.stat", wraps=os.stat) as probe, self.assertRaisesRegex(Refusal, "symlink"):
+            safe_path(self.root, "outside/project/left.txt")
         self.assertEqual(probe.call_count, 1)
         self.assertEqual(probe.call_args.args, ("outside",))
         self.assertFalse(probe.call_args.kwargs["follow_symlinks"])
@@ -921,13 +970,62 @@ os.execv(git, [git, *sys.argv[1:]])
         self.assertEqual(len(self.call("agents", "install", cwd=fresh)["installed"]), 7)
         self.assertEqual(len(self.call("agents", "remove", cwd=fresh)["removed"]), 7)
 
+    def test_cli_errors_discard_valid_looking_output(self):
+        self.define(task("first"))
+        for mode in ("bad-version", "bad-help", "bad-schema"):
+            with self.subTest(mode=mode):
+                env = dict(self.env, FAKE_MODE=mode)
+                self.assertIn("schema generation failed", self.call("doctor", env=env, code=2))
+                self.assertIn("schema generation failed", self.execute(env=env, code=2))
+        self.assertFalse(self.events("server"))
+        self.assertFalse(self.folder.exists())
+
+    def test_failed_tool_probe_is_distinct_from_missing_tools(self):
+        self.define(task("first"))
+        env = dict(self.env, FAKE_MODE="bad-probe")
+        info = self.call("doctor", env=env, code=1)
+        self.assertFalse(info["ok"])
+        self.assertIn("prompt-input failed", info["native"]["error"])
+        self.assertNotIn("fixture-private-diagnostic", json.dumps(info))
+        self.assertFalse(info["native"]["available"])
+        self.assertFalse(info["native"]["tools"])
+        self.assertIsNone(info["parallel_limit"])
+        refusal = self.execute(env=env, code=2)
+        self.assertIn("prompt-input failed", refusal)
+        self.assertNotIn("fixture-private-diagnostic", refusal)
+        self.assertFalse(self.events("start"))
+        self.assertFalse(self.folder.exists())
+        missing = self.call("doctor", env=dict(self.env, FAKE_MODE="missing-tools"))
+        self.assertTrue(missing["ok"])
+        self.assertFalse(missing["native"]["available"])
+        self.assertNotIn("error", missing["native"])
+        self.assertIsNone(missing["parallel_limit"])
+
+    def test_git_probe_failure_cannot_substitute_cwd(self):
+        outside = self.call("doctor", cwd=self.home)
+        self.assertIsNone(outside["git_root"])
+        self.assertFalse(outside["project_agents"])
+        nested = self.root / "sub"
+        nested.mkdir()
+        self.define(task("first"))
+        wrapper = self.home / "git"
+        wrapper.write_text("#!/bin/sh\npwd\nexit 128\n")
+        wrapper.chmod(0o700)
+        for args in (("doctor",), ("agents", "status"), ("check", self.plan)):
+            with self.subTest(command=args[0]):
+                self.assertIn("git rev-parse failed", self.call(*args, cwd=nested, code=2))
+        self.assertIn("git rev-parse failed", self.call("agents", "install", code=2))
+        self.assertFalse((self.root / ".codex").exists())
+        wrapper.write_text("#!/bin/sh\npwd\nexit 17\n")
+        self.assertIn("git rev-parse failed", self.call("doctor", cwd=self.home, code=2))
+
     def test_discovery_doctor_and_missing_capability(self):
         locate = SCRIPTS / "locate.py"
         self.assertEqual(self.call(entry=locate), str(ENTRY))
-        for mode in ("disabled", "ambiguous"):
+        for mode in ("disabled", "ambiguous", "bad-exit"):
             r = subprocess.run([sys.executable, str(locate)], env=dict(self.env, FAKE_MODE=mode),
-                               capture_output=True, timeout=5)
-            self.assertNotEqual(r.returncode, 0)
+                               capture_output=True, timeout=5, check=False)
+            self.assertEqual(r.returncode, 1)
             self.assertFalse(r.stdout)
         self.assertTrue(self.call("doctor")["close_agent"])
         self.assertEqual(self.call("doctor")["parallel_limit"], 3)

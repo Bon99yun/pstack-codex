@@ -88,8 +88,8 @@ def restore(base, source):
 
 
 def pin(base, files, revision, tree):
-    return dict(revision=revision, tree=tree, version=json.loads(files["plugin.json"][0])["version"],
-                sha256=checksum(files), delta=delta(base, files))
+    return {"revision": revision, "tree": tree, "version": json.loads(files["plugin.json"][0])["version"],
+            "sha256": checksum(files), "delta": delta(base, files)}
 
 
 def merge(official, ancestor, mirror):

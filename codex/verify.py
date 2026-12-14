@@ -40,8 +40,8 @@ def capture(respond=None):
             item = text if isinstance(text, dict) else {
                 "type": "message", "role": "assistant", "id": "m0",
                 "content": [{"type": "output_text", "text": text}]}
-            usage = dict(input_tokens=12, input_tokens_details={"cached_tokens": 4}, output_tokens=3,
-                         output_tokens_details={"reasoning_tokens": 1}, total_tokens=15)
+            usage = {"input_tokens": 12, "input_tokens_details": {"cached_tokens": 4}, "output_tokens": 3,
+                     "output_tokens_details": {"reasoning_tokens": 1}, "total_tokens": 15}
             for event in [
                 {"type": "response.created", "response": {"id": "r0"}},
                 {"type": "response.output_item.done", "item": item},
@@ -70,12 +70,13 @@ def invoke(sandbox, env, prompt, fail=False):
             "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{port}/v1"',
             "-c", 'model_providers.fixture.wire_api="responses"',
             prompt,
-        ], cwd=sandbox, env=env, timeout=25, text=True, capture_output=True)
+        ], cwd=sandbox, env=env, timeout=25, text=True, capture_output=True, check=False)
         if fail:
-            assert result.returncode and requests and "synthetic refusal" in result.stderr
+            if result.returncode <= 0 or not requests or "synthetic refusal" not in result.stderr:
+                raise AssertionError("expected a synthetic Codex refusal")
             return json.dumps(requests[0]["input"], ensure_ascii=False)
         if result.returncode:
-            raise ValueError(result.stderr[-1200:])
+            raise ValueError(f"codex exec failed with status {result.returncode}")
         assert len(requests) == 1 and "fixture" in result.stdout
         snapshot = requests[0]["input"]
         assert "pstack__close_agent" not in json.dumps([x for x in snapshot if x.get("type") == "additional_tools"])
@@ -176,10 +177,10 @@ def distribution_issues(root):
             continue
         if LEAK.search(text) or re.search(r"(?m)^#+ .*\\n\\n", text):
             yield f"review host instructions: {rel}"
-        if file.name == "SKILL.md":
-            if (f"Invoke explicitly with `$pstack:{file.parent.name}`." not in text or port.RULE not in text
-                    or (file.parent / "agents/openai.yaml").read_text() != port.POLICY):
-                yield f"explicit invocation or scope drift: {rel}"
+        if file.name == "SKILL.md" and (
+                f"Invoke explicitly with `$pstack:{file.parent.name}`." not in text or port.RULE not in text
+                or (file.parent / "agents/openai.yaml").read_text() != port.POLICY):
+            yield f"explicit invocation or scope drift: {rel}"
         for name in re.findall(r"\$pstack:([\w-]+)", text):
             if name not in names:
                 yield f"unknown skill: {rel} -> {name}"
@@ -232,7 +233,7 @@ def check_server(work, env, cached):
     with subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           cwd=work, env=env, text=True) as proc:
         def rpc(method, params, number=None):
-            msg = dict(method=method, params=params)
+            msg = {"method": method, "params": params}
             if number is not None:
                 msg["id"] = number
             print(json.dumps(msg), file=proc.stdin, flush=True)
@@ -261,20 +262,21 @@ def check_server(work, env, cached):
             for skill in loaded:
                 expected = cached / "skills" / skill["name"].split(":")[1] / "SKILL.md"
                 assert skill["enabled"] and Path(skill["path"]).resolve() == expected
+            proc.communicate(timeout=5)
+            if proc.returncode:
+                raise RuntimeError(f"app-server exited {proc.returncode} after skills/list")
             print(f"plugin/list {PLUGIN} enabled, skills/list {len(loaded)} enabled")
         finally:
             timer.cancel()
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
+            if proc.poll() is None:
                 proc.kill()
 
 
 def check_commands(work, env, cached):
     def run(*args, code=0):
-        result = subprocess.run(args, cwd=work, env=env, capture_output=True, text=True, timeout=30)
-        assert result.returncode == code, (args, result.stdout, result.stderr)
+        result = subprocess.run(args, cwd=work, env=env, capture_output=True, text=True, timeout=30, check=False)
+        if result.returncode != code:
+            raise RuntimeError(f"{Path(args[0]).name} exited {result.returncode}, expected {code}")
         return result.stdout + result.stderr
 
     skills = cached / "skills"
@@ -306,6 +308,22 @@ def check_commands(work, env, cached):
         "commit", "--allow-empty", "-qm", "fixture")
     run("git", "worktree", "add", "-q", "--detach", "../two words")
     assert "\treview\t" in run(audit, "-b", "HEAD", work)
+    # Distinguish a negative ancestry check (1) from a Git error (>1).
+    with tempfile.TemporaryDirectory(dir=work.parent) as tools:
+        wrapper = Path(tools) / "git"
+        wrapper.write_text("""#!/bin/sh
+case "$3" in
+  merge-base) exit "$ANCESTRY" ;;
+  rev-list) echo partial; exit 17 ;;
+esac
+exec "$REAL_GIT" "$@"
+""")
+        wrapper.chmod(0o700)
+        git = shutil.which("git", path=env["PATH"])
+        for code, merged in (("1", "no"), ("17", "?")):
+            output = run("env", f"PATH={tools}:{env['PATH']}", f"REAL_GIT={git}", f"ANCESTRY={code}",
+                         audit, "-b", "HEAD", work)
+            assert f"\t{merged}\tclean\tunknown\thold\t" in output and "partial" not in output
     (work.parent / "two words" / "new").touch()
     assert "\thold\t" in run(audit, "-b", "HEAD", work)
     assert "bun install" in run(watcher, "--help", code=2)
@@ -331,8 +349,8 @@ def smoke(source, ref):
         work.mkdir()
         (home / "Codex 설정").mkdir()
         (home / "tmp").mkdir()
-        env = dict(HOME=str(home), CODEX_HOME=str(home / "Codex 설정"), TMPDIR=str(home / "tmp"),
-                   PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
+        env = {"HOME": str(home), "CODEX_HOME": str(home / "Codex 설정"), "TMPDIR": str(home / "tmp"),
+               "PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 
         def cli(*args):
             return subprocess.check_output(["codex", "plugin", *args], cwd=work, env=env,

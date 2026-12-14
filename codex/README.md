@@ -2,7 +2,7 @@
 
 [Lauren Tan의 pstack 0.15.51](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)을 Codex CLI용으로 이식한 비공식 포크입니다. 원본 [MIT 라이선스](pstack/LICENSE)를 유지합니다. 상위 저장소의 `pstack/`은 원본이고, 이 브랜치의 [codex/pstack](pstack/)이 설치되는 플러그인입니다. [마켓플레이스](../.agents/plugins/marketplace.json)에는 이 플러그인만 등록했습니다.
 
-**0.15.51-codex.6**은 Codex CLI에서 `$pstack:스킬이름`으로 호출합니다. [backnotprop 미러](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)는 갱신 때 공통 스킬을 가져오는 입력입니다. 설치할 플러그인은 하나입니다.
+**0.15.51-codex.7**은 Codex CLI에서 `$pstack:스킬이름`으로 호출합니다. [backnotprop 미러](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37)는 갱신 때 공통 스킬을 가져오는 입력입니다. 설치할 플러그인은 하나입니다.
 
 | 하고 싶은 일 | 시작 방법 |
 |---|---|
@@ -87,9 +87,10 @@ pstack_codex doctor
 
 | 진단 항목 | 해석 |
 |---|---|
-| `cwd`, `git_root` | 현재 위치와 Git 루트. 루트에서 실행할 계획이면 그 위치에서도 진단하세요. |
+| `cwd`, `git_root` | 현재 위치와 Git 루트. Git 프로젝트 밖에서는 루트가 `null`입니다. 프로젝트 안에서 Git 조회가 실패하면 진단을 중단합니다. |
 | `project_agents`, `agents_version` | 프로젝트의 소유 기록과 일치하는 파일과 설치 버전 |
 | `native.roles`, `native.tools` | 해당 위치의 `codex debug prompt-input`에 노출된 pstack 역할과 협업 도구. 전체 프롬프트는 출력·보관하지 않습니다. |
+| `native.error` | 도구 조회 명령이 실패한 경우에만 표시합니다. 진단은 `ok=false`와 종료 코드 1을 반환하며, 관리 실행은 시작하지 않습니다. 도구가 비활성인 경우에는 조회가 정상이어도 `native.available=false`입니다. |
 | `host_cap`, `native.slots`, `parallel_limit` | 설정한 자식 한도, 주 스레드를 포함한 새 CLI 슬롯 수, 관리 실행 한도. 마지막 값이 `null`이면 위임하지 마세요. |
 | `models`, `role_defaults` | 사용 가능한 모델별 강도와 역할 템플릿 적용 전 기본값 |
 | `native.native_close`, `close_agent` | 일반 CLI의 종료 도구와 별도 실행기의 종료 프로토콜 지원 여부. `ok`는 실행기 프로토콜 점검 결과입니다. |
@@ -232,7 +233,7 @@ pstack_codex cleanup pair-demo cases --confirm
 
 ### 테스트와 수정 권한
 
-- `integration.test`는 `tests/` 바로 아래의 일반 파일 한 개를 지정합니다. 이름은 `test_`와 영숫자·밑줄 1~80자, `.py`로 구성합니다. 임의 명령, 셸, 옵션은 받지 않습니다. [Codex sandbox](https://developers.openai.com/codex/cli/reference/)에서 `:read-only`로 고정한 Python `-I -B` unittest 실행기를 사용합니다. 임시 HOME·CODEX_HOME과 최소 환경, 표준 입력 차단, 최대 120초 또는 더 짧은 계획 제한을 적용합니다. 출력은 저장하지 않습니다. 모듈 없음, 검사 0개, 전부 건너뜀, 샌드박스 실패, 시간 초과는 통과할 수 없습니다. 샌드박스는 읽기 가능한 자료를 숨겨 주지 않습니다. 테스트 모듈과 가져오는 코드 전체를 신뢰할 수 있어야 합니다.
+- `integration.test`는 `tests/` 바로 아래의 일반 파일 한 개를 지정합니다. 이름은 `test_`와 영숫자·밑줄 1~80자, `.py`로 구성합니다. 임의 명령, 셸, 옵션은 받지 않습니다. [Codex sandbox](https://developers.openai.com/codex/cli/reference/)에서 `:read-only`로 고정한 Python `-I -B` unittest 실행기를 사용합니다. 임시 HOME·CODEX_HOME과 최소 환경, 표준 입력 차단, 최대 120초 또는 더 짧은 계획 제한을 적용합니다. 출력은 저장하지 않습니다. 테스트 완료 신호와 종료 코드가 일치해야 통과 또는 수정 대상으로 판정합니다. 모듈 없음, 검사 0개, 전부 건너뜀, 조기 종료, 샌드박스 실패, 시간 초과는 두 판정 모두 받지 못합니다. 샌드박스는 읽기 가능한 자료를 숨겨 주지 않습니다. 테스트 모듈과 가져오는 코드 전체를 신뢰할 수 있어야 합니다.
 - `integration.repair`에 `{"writer":"library","on":"review","limit":1}`처럼 한 작성자와 통합 검토 ID를 연결하세요. 검토의 `ISSUES`만 수정 대상으로 삼습니다. `on`을 `@test`로 설정하면 승인된 unittest 실패가 대상입니다. `BLOCKED`, 프로토콜 오류, 충돌이나 중단은 자동 수정하지 않습니다. `--allow-repair`가 없으면 멈춥니다. 허가한 호출당 계획 내 잔여 횟수만 쓸 수 있고 재개를 포함해 총 1~2회로 제한됩니다.
 - 수정은 기존 소유 경로와 검증된 작성자 worktree에서만 진행합니다. 이전 통합 결과를 먼저 무효화하고, 새 패치로 처음부터 합쳐 검증합니다. 실행 중인 쓰기는 중단 후 자동 재생하지 않습니다. `cancel`로 중단하고 `status`에서 보존된 폴더와 상태를 확인하세요. 실패한 병합·테스트 흔적은 수동 점검 전까지 남깁니다.
 - 기본 통합 반영은 원래 프로젝트가 HEAD와 완전히 같아야 합니다. 스테이징·추적 변경, 미추적·무시 파일도 확인합니다. 적용 직전 파일·기준·패치·검토 대상이 달라지거나 검증이 누락되면 차단합니다. 작업별 반영으로 우회할 수 없습니다. 반영을 끝낸 뒤에만 작성자 폴더와 이전 통합 폴더를 정리하세요.
@@ -360,7 +361,7 @@ uv run --no-project --script codex/test_native.py --source Bon99yun/pstack-codex
 
 - `test_close_agent.py`는 종료 조건, 소유권·실행 중 거부, 이벤트 누락과 도구 등록을 검사합니다. `test_workflow.py`는 가짜 CLI와 실제 Git으로 충돌, 중단, 강제 종료, 권한, 재개, 재시도 및 불량 응답을 재현합니다.
 - `verify.py`는 설치된 파일, app-server의 `plugin/list`와 `skills/list`, 명시 호출·순차 대체, 스크립트와 제거를 확인합니다. `test_native.py`는 역할 등록·사용·해제, 병렬 실행과 복구, 링크 경로 거부, 실제 CLI 패치 도구를 통한 한글 파일 쓰기·반영·정리를 확인합니다.
-- [60개별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 60개 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 일반 요청과 없는 이름에서 주입이 없는지, 합성 오류가 전달되는지 검사합니다. `--upgrade`는 로컬 Git의 기존 .5 커밋에서 시작해 같은 임시 마켓플레이스를 갱신하고 다시 설치합니다.
+- [60개별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 60개 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 일반 요청과 없는 이름에서 주입이 없는지, 합성 오류가 전달되는지 검사합니다. `--upgrade`는 로컬 Git의 기존 .6 커밋에서 시작해 같은 임시 마켓플레이스를 갱신하고 다시 설치합니다.
 - 두 통합 테스트는 별도 임시 HOME·CODEX_HOME과 테스트용 설정을 만들고, 실제 CLI의 모델 요청에는 로컬 서버가 합성 응답을 보냅니다. 사용자 설정·인증 파일 경로를 받거나 복사하지 않습니다. 실모델의 응답 품질이나 계정별 모델 권한은 검증하지 않습니다.
 
 원본 도구 테스트는 네트워크와 Bun, Node, npm을 사용할 수 있을 때 `bash codex/test-tools.sh`로 실행합니다. 외부 테스트 의존성을 임시 디렉터리에 설치합니다. 실제 TLC와 Lean 검사는 각각 `TLA2TOOLS`와 `LEAN_SYSROOT`가 없으면 건너뜁니다.

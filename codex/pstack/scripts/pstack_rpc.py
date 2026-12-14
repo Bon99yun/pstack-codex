@@ -1,14 +1,14 @@
 """A private Codex app-server per managed turn."""
 
 import asyncio
-from contextlib import asynccontextmanager
 import json
 import os
-from pathlib import Path
 import sys
+from contextlib import asynccontextmanager
 from importlib.util import find_spec
+from pathlib import Path
 
-from pstack_contract import Refusal, SCHEMA, encode, require
+from pstack_contract import SCHEMA, Refusal, encode, require
 from pstack_git import git_environment
 
 
@@ -63,7 +63,7 @@ async def stop_server(process, write, rpc):
     try:
         if rpc.active:
             await asyncio.wait_for(rpc.interrupt(), 1.5)
-    except (Refusal, OSError, ValueError, asyncio.TimeoutError):
+    except (Refusal, OSError, ValueError, asyncio.exceptions.TimeoutError):
         pass  # The guard still terminates and verifies the local process group.
     finally:
         os.close(write)
@@ -75,7 +75,7 @@ async def stop_server(process, write, rpc):
 
     try:
         code = await asyncio.wait_for(drain(), 6)
-    except asyncio.TimeoutError:
+    except asyncio.exceptions.TimeoutError:
         raise Unreaped("unconfirmed process exit, reconcile manually") from None
     finally:
         process.stdin.close()
@@ -109,7 +109,7 @@ class Session:
 
     async def call(self, method, params):
         self.sequence += 1
-        await self.send(dict(id=self.sequence, method=method, params=params))
+        await self.send({"id": self.sequence, "method": method, "params": params})
         while True:
             msg = await self.receive()
             if msg.get("id") == self.sequence:
@@ -139,7 +139,7 @@ class Session:
         raise Refusal("incomplete model catalog")
 
     async def start(self, cwd, route, readonly=False):
-        params = dict(cwd=str(cwd), ephemeral=True, allowProviderModelFallback=False)
+        params = {"cwd": str(cwd), "ephemeral": True, "allowProviderModelFallback": False}
         if readonly:
             params["sandbox"] = "read-only"
         if "model" in route:

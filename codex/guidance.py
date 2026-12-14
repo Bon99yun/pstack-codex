@@ -1,7 +1,6 @@
 """Codex-specific skill navigation. Never infer a skill path from the user's cwd."""
 import re
 
-
 RULE = """Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
 
 Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback."""
@@ -29,7 +28,7 @@ def navigation(text, names):
 
     text = text.replace("**Sequence Work into Verifiable Units** (**principle-sequence-verifiable-units**).",
                         "**Sequence Verifiable Units.**")
-    text = re.sub(r"^- \*\*([A-Z][^*\n]+)\.\*\*", principle, text, flags=re.M)
+    text = re.sub(r"^- \*\*([A-Z][^*\n]+)\.\*\*", principle, text, flags=re.MULTILINE)
     text = re.sub(r"Each leaf is the .*", "Follow the link to the exact skill.", text)
     text = text.replace("open its steps at `playbooks/<title>.md`, with the title in kebab case",
                         "follow its link below")
@@ -65,9 +64,9 @@ For specifically requested native delegation, check the live `collaboration` sch
 Set `skill_dir` to the absolute directory containing this loaded SKILL.md. From the intended project or authorized scratch copy, bind the input file variables and a fresh output path `out`. Inspect input code first. Put options after the required arguments. The examples use a named config for TLA+ and a declaration for Lean.
 """)
         text = re.sub(r"^<skill dir>/scripts/statechart SPEC.tla .*",
-                      '\"$skill_dir/scripts/statechart\" \"$spec\" --config \"$cfg\" --out \"$out\"', text, flags=re.M)
+                      '\"$skill_dir/scripts/statechart\" \"$spec\" --config \"$cfg\" --out \"$out\"', text, flags=re.MULTILINE)
         text = re.sub(r"^<skill dir>/scripts/statechart FILE.lean .*",
-                      '\"$skill_dir/scripts/statechart\" \"$file\" \"$theorem\" --out \"$out\"', text, flags=re.M)
+                      '\"$skill_dir/scripts/statechart\" \"$file\" \"$theorem\" --out \"$out\"', text, flags=re.MULTILINE)
         text = text.replace("Work in a scratch folder in an authorized scratch directory",
                             "Work in an authorized scratch directory")
         text = text.replace("<skill dir>/scripts/statechart.ts", '"$skill_dir/scripts/statechart.ts"')

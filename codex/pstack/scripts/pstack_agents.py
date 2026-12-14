@@ -4,8 +4,19 @@ import json
 import os
 from pathlib import Path
 
-from pstack_contract import (PLUGIN, ROLES, atomic, digest, encode, private, read_json,
-                             require, role_file, routes as validate_routes, tomllib)
+from pstack_contract import (
+    PLUGIN,
+    ROLES,
+    atomic,
+    digest,
+    encode,
+    private,
+    read_json,
+    require,
+    role_file,
+    tomllib,
+)
+from pstack_contract import routes as validate_routes
 
 
 def render(routes):

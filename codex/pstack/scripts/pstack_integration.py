@@ -2,14 +2,25 @@
 import asyncio
 import os
 import stat
-from pathlib import Path
 import sys
 import tempfile
+from pathlib import Path
 
 from pstack_agents import verified_installation
 from pstack_contract import digest, encode, private, require
-from pstack_git import (check_scopes, check_tree, collect, create_tree, dirty, git, identity,
-                        safe_path, saved_patch, snapshot, transfer)
+from pstack_git import (
+    check_scopes,
+    check_tree,
+    collect,
+    create_tree,
+    dirty,
+    git,
+    identity,
+    safe_path,
+    saved_patch,
+    snapshot,
+    transfer,
+)
 from pstack_rpc import Unreaped
 
 
@@ -18,8 +29,8 @@ def writers(state):
 
 
 def new_bundle(state):
-    return dict(id=f"bundle-{len(state['history'])}", status="assembling",
-                write_paths=[p for row in writers(state) for p in row["write_paths"]])
+    return {"id": f"bundle-{len(state['history'])}", "status": "assembling",
+            "write_paths": [p for row in writers(state) for p in row["write_paths"]]}
 
 
 def tree_path(folder, row):
@@ -36,9 +47,9 @@ def checked_patch(root, folder, state, row):
 
 
 def fingerprint(state, bundle):
-    return digest(encode(dict(owner=state["owner"], plan=state["plan_sha256"], bundle=bundle["id"],
-                              patch=bundle["patch_sha256"],
-                              sources={r["id"]: r.get("patch_sha256") for r in writers(state)})))
+    return digest(encode({"owner": state["owner"], "plan": state["plan_sha256"], "bundle": bundle["id"],
+                          "patch": bundle["patch_sha256"],
+                          "sources": {r["id"]: r.get("patch_sha256") for r in writers(state)}}))
 
 
 def verify(root, folder, state):
@@ -130,19 +141,25 @@ def publish(action, target, approval, root, folder, state, save, with_agents=Fal
 
 # The sole accepted test selector is a module basename validated by plan_from.
 # An entire project (including imported modules) must still be trusted by the operator.
-TEST = """import importlib.util, sys, unittest
+TEST = """import importlib.util, os, sys, unittest
+# Keep test output on the existing null sink. Only report a completed suite.
+verdict = os.dup(1)
+os.dup2(2, 1)
 sys.path.insert(0, '.')
-spec = importlib.util.spec_from_file_location('pstack_selected_test', 'tests/' + sys.argv[1])
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
-suite = unittest.defaultTestLoader.loadTestsFromModule(module)
-if not suite.countTestCases():
+try:
+    spec = importlib.util.spec_from_file_location('pstack_selected_test', 'tests/' + sys.argv[1])
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+    result = unittest.TextTestRunner().run(suite)
+except SystemExit:
     sys.exit(11)
-result = unittest.TextTestRunner().run(suite)
-if result.testsRun == len(result.skipped):
+if not result.testsRun or result.testsRun == len(result.skipped):
     sys.exit(11)
-sys.exit(0 if result.wasSuccessful() else 10)
+status = 0 if result.wasSuccessful() else 10
+os.write(verdict, f'pstack-unittest-{status}'.encode())
+sys.exit(status)
 """
 
 
@@ -150,15 +167,15 @@ async def run_test(exe, tree, module, lock, timeout):
     with tempfile.TemporaryDirectory(prefix="pstack-run-") as scratch:
         home = Path(scratch).resolve()
         (home / "codex").mkdir(mode=0o700)
-        env = dict(HOME=str(home), CODEX_HOME=str(home / "codex"), TMPDIR=str(home),
-                   PATH="/usr/bin:/bin", PSTACK_WORKER_DEPTH="1")
+        env = {"HOME": str(home), "CODEX_HOME": str(home / "codex"), "TMPDIR": str(home),
+               "PATH": "/usr/bin:/bin", "PSTACK_WORKER_DEPTH": "1"}
         read, write = os.pipe()
         try:
             proc = await asyncio.create_subprocess_exec(
                 sys.executable, "-I", str(Path(__file__).with_name("pstack_guard.py")), str(read), "--test",
                 exe, "sandbox", "-P", ":read-only", "--", sys.executable, "-I", "-B", "-c", TEST, module,
                 env=env, cwd=tree, pass_fds=(read, lock), start_new_session=True,
-                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL,
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL)
         except BaseException:
             os.close(write)
@@ -166,13 +183,17 @@ async def run_test(exe, tree, module, lock, timeout):
         finally:
             os.close(read)
         try:
-            code = await asyncio.wait_for(proc.wait(), min(timeout, 120))
+            # The guard propagates the exit status. Also require proof that unittest
+            # actually ran: an early exit from a module or sandbox is not a verdict.
+            output, _ = await asyncio.wait_for(proc.communicate(), min(timeout, 120))
+            code = proc.returncode
         finally:
             os.close(write)
             try:
                 if await asyncio.wait_for(proc.wait(), 6) == 1:
                     raise Unreaped("test process cleanup unconfirmed")
-            except asyncio.TimeoutError:
+            except asyncio.exceptions.TimeoutError:
                 raise Unreaped("test exit unconfirmed") from None
-        require(code in (0, 10), "sandbox, test discovery or runner failed, check for missing/skipped tests")
+        require(code in (0, 10) and output == f"pstack-unittest-{code}".encode(),
+                "sandbox, test discovery or runner failed, check for missing/skipped tests")
         return code
