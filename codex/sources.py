@@ -38,9 +38,15 @@ def validate(files):
             parent = parent.parent
 
 
+VENDOR_NAMES = None  # installed update supplies the release file list, never the checkout's Git config
+
+
 def vendor():
-    raw = subprocess.check_output(["git", "ls-files", "-z", "skills", "LICENSE", "plugin.json"], cwd=VENDOR)
-    names = raw.decode().split("\0")[:-1]
+    names = VENDOR_NAMES
+    if names is None:
+        raw = subprocess.check_output(["git", "-c", "core.fsmonitor=false", "ls-files", "-z",
+                                       "skills", "LICENSE", "plugin.json"], cwd=VENDOR)
+        names = raw.decode().split("\0")[:-1]
     validate(names)
     result = {}
     for name in names:

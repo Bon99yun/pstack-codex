@@ -20,7 +20,7 @@ def git(repo, *args, data=b""):
     env = {"PATH": os.environ["PATH"], "HOME": str(repo.parent), "GIT_CONFIG_NOSYSTEM": "1",
            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
     return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args], cwd=repo, env=env,
-                          input=data, stdout=subprocess.PIPE, timeout=180, check=True).stdout
+                          input=data, capture_output=True, timeout=180, check=True).stdout
 
 
 def read_tree(repo, ref, prefix=""):
@@ -99,11 +99,12 @@ def candidate(out, old_lock, lock, base):
     old = sources.snapshots(old_lock, base)
     current = sources.snapshots(lock, base)
     merged, conflicts = sources.merge(*current)
-    report = {"conflicts": conflicts, "sources": {}, "review": []}
+    report = {"conflicts": conflicts, "sources": {}, "review": [], "review_only": True}
     for key, before, after in zip(("official", "upstream", "mirror"), old, current):
         changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
         report["sources"][key] = {"version": lock[key]["version"], "previous": old_lock[key]["version"],
                                   "revision": lock[key]["revision"], "files": changed,
+                                  "previous_revision": old_lock[key]["revision"],
                                   "tree_changed": old_lock[key]["tree"] != lock[key]["tree"]}
         (out / f"{key}.diff").write_text("".join(diff(before, after)))
         for name in changed:
@@ -111,6 +112,8 @@ def candidate(out, old_lock, lock, base):
                 conflicts.append(f"{key}: retained native edit, deletion or license change: {name}")
             if name not in before or not name.endswith(".md"):
                 report["review"].append(f"{key}: {name}")
+            if name in after and (after[name][1] or name.endswith((".sh", ".py", ".ts", ".js"))):
+                report["review"].append(f"{key}: inspect code before use: {name}")
     (out / "sources.json").write_text(json.dumps(lock, indent=2, ensure_ascii=False) + "\n")
     dest = out / "candidate"
     local = distribution(port.DEST)
@@ -138,11 +141,29 @@ def candidate(out, old_lock, lock, base):
         report["candidate_sha256"] = sources.checksum(generated)
         report["skills"] = sum(p.endswith("/SKILL.md") for p in generated)
     except (ValueError, KeyError, IndexError, TypeError, OSError) as exc:
-        conflicts.append(f"converter needs review: {str(exc)[:240]}")
+        conflicts.append(f"converter needs review ({type(exc).__name__})")
     report["status"] = ("conflict" if conflicts else "changed" if report["review"] or
-                        any(x["tree_changed"] or x["files"] for x in report["sources"].values()) else "unchanged")
+                        any(x["tree_changed"] or x["files"] or x["revision"] != x["previous_revision"]
+                            for x in report["sources"].values()) else "unchanged")
     (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
+
+
+def refresh(out, *, offline=False, official="main", upstream="upstream", mirror="main"):
+    if os.path.lexists(out) or out.parent.resolve() != out.parent:
+        raise ValueError("choose a fresh output directory under a real parent")
+    try:
+        base = sources.vendor()
+        old = json.loads(sources.LOCK.read_text())
+        lock = old if offline else lock_for(base, download(CURSOR, official, "pstack"),
+                                           download(MIRROR, upstream), download(MIRROR, mirror))
+        return candidate(out, old, lock, base)
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError, IndexError, RecursionError) as exc:
+        # Do not publish raw stderr, remote messages or local paths in the artifact.
+        out.mkdir(mode=0o700, exist_ok=True)
+        report = {"status": "failed", "review_only": True, "reason": type(exc).__name__, "conflicts": []}
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        return report
 
 
 def main():
@@ -151,15 +172,16 @@ def main():
     cli.add_argument("--upstream", default="upstream")
     cli.add_argument("--mirror", default="main")
     cli.add_argument("--offline", action="store_true", help="rebuild pinned inputs without fetching")
+    cli.add_argument("--output", type=Path, help="new directory for review report, diffs and candidate")
     args = cli.parse_args()
-    base = sources.vendor()
-    old = json.loads(sources.LOCK.read_text())
-    lock = old if args.offline else lock_for(base, download(CURSOR, args.official, "pstack"),
-                                            download(MIRROR, args.upstream), download(MIRROR, args.mirror))
-    out = Path(tempfile.mkdtemp(prefix="pstack-review-")).resolve() / "review"
-    report = candidate(out, old, lock, base)
+    out = args.output or Path(tempfile.mkdtemp(prefix="pstack-review-")) / "review"
+    out = out.parent.resolve() / out.name
+    try:
+        report = refresh(out, offline=args.offline, official=args.official, upstream=args.upstream, mirror=args.mirror)
+    except (ValueError, OSError):
+        cli.error("use a new, writable report destination")
     print(json.dumps({"output": str(out), "status": report["status"], "conflicts": len(report["conflicts"])}))
-    return int(bool(report["conflicts"]))
+    return {"unchanged": 0, "changed": 0, "conflict": 1, "failed": 2}[report["status"]]
 
 
 if __name__ == "__main__":

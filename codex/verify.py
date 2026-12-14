@@ -86,8 +86,8 @@ def invoke(sandbox, env, prompt, fail=False):
 
 
 PLUGIN = "pstack@pstack-codex"
-SKILLS = {Path(p).parent.name for p in sources.inputs() if p.endswith("/SKILL.md")}
 CASES = [line.split("\t") for line in (port.HERE / "fixtures/skills.tsv").read_text().splitlines()]
+SKILLS = {row[0] for row in CASES}
 LEAK = re.compile(r"(?i)\bclaude\b|\bcursor\b|\b(?:AskUserQuestion|TaskOutput|TodoWrite|BashTool|"
                   r"AskQuestion|subagent_type|generalPurpose|run_in_background|invoke_subagent)\b|"
                   r"\x60(?:Agent|Task|Bash|Read|Edit|Write|MultiEdit|Glob|Grep)\x60|~/.codex/sessions|"
@@ -210,6 +210,7 @@ def distribution_issues(root):
 
 
 def check_files(root):
+    assert SKILLS == {Path(p).parent.name for p in sources.inputs() if p.endswith("/SKILL.md")}
     check_contracts(root)
     skills = root / "skills"
     assert (root / "LICENSE").read_bytes() == (port.SOURCE / "LICENSE").read_bytes()

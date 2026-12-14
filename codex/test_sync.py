@@ -19,7 +19,7 @@ class Refresh(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.out = Path(temp.name) / "report"
+        self.out = Path(temp.name).resolve() / "report"
         self.official, self.upstream, self.mirror = sources.snapshots(self.lock, self.base)
 
     def generate(self):
@@ -29,6 +29,61 @@ class Refresh(unittest.TestCase):
         lock = sync.lock_for(self.base, item(self.official, "official"),
                              item(self.upstream, "upstream"), item(self.mirror, "mirror"))
         return sync.candidate(self.out, self.lock, lock, self.base)
+
+    def test_refresh_branch_change(self):
+        # Exercise actual Git objects on three moving refs, not just a constructed lock.
+        import subprocess
+        root = self.out.parent / "source"
+        root.mkdir()
+        sync.git(root, "init", "-q", "--template=")
+        sync.git(root, "config", "user.name", "fixture")
+        sync.git(root, "config", "user.email", "test@example.invalid")
+        for ref, files in (("base", self.upstream), ("vendor", self.official), ("fork", self.mirror)):
+            for name, (text, mode) in files.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                path.chmod(0o755 if mode else 0o644)
+            if ref == "fork":
+                file = root / "skills/bro/SKILL.md"
+                file.write_text(file.read_text() + "\nA fresh mirror edit.\n")
+            if ref == "vendor":
+                file = root / "skills/why/SKILL.md"
+                file.write_text(file.read_text() + "\nAn official change.\n")
+            sync.git(root, "add", "--force", ".")
+            sync.git(root, "commit", "--allow-empty", "-qm", ref)
+            sync.git(root, "tag", ref)
+
+        def fetch(url, ref, prefix=""):
+            return sync.read_tree(root, "vendor" if prefix else "base" if ref == "upstream" else "fork")
+
+        with patch.object(sync, "download", side_effect=fetch):
+            report = sync.refresh(self.out)
+        self.assertEqual(report["status"], "changed")
+        self.assertIn("A fresh mirror edit", (self.out / "plugin.diff").read_text())
+        self.assertIn("An official change", (self.out / "plugin.diff").read_text())
+        with patch.object(sync, "download", side_effect=subprocess.TimeoutExpired("fetch", 1)):
+            other = root.parent / "failed"
+            self.assertEqual(sync.refresh(other)["status"], "failed")
+            self.assertEqual(json.loads((other / "report.json").read_text())["reason"], "TimeoutExpired")
+        with self.assertRaises(ValueError):
+            sync.refresh(self.out, offline=True)
+
+    def test_installed_update(self):
+        import subprocess
+        import sys
+        entry = port.DEST / "scripts/pstack_codex.py"
+        cmd = [sys.executable, str(entry), "update", "--offline", "--output", str(self.out), "--checkout"]
+        result = subprocess.check_output([*cmd, str(port.HERE.parent)])
+        self.assertEqual(json.loads(result)["source_status"], "unchanged")
+        self.assertTrue((self.out / "candidate/scripts/update-inputs.json").is_file())
+        other = self.out.parent / "replacement"
+        (other / "codex").mkdir(parents=True)
+        (other / "codex/sync.py").write_text("raise SystemExit(0)")
+        cmd[5] = str(other.parent / "alternate")
+        run = subprocess.run([*cmd, str(other)], capture_output=True, check=False)
+        self.assertEqual(run.returncode, 2)
+        self.assertIn(b"converter does not match", run.stderr)
 
     def test_no_change(self):
         self.assertEqual(self.official, self.upstream)

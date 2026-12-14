@@ -17,6 +17,11 @@ def parser():
                                          "project roles. Normal skills run in Codex via $pstack:poteto-help.")
     commands = cli.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="probe Codex CLI, protocol and model availability without a model turn")
+    update = commands.add_parser("update", help="review source drift before marketplace refresh", allow_abbrev=False)
+    update.add_argument("--checkout", required=True, type=Path, help="matching reviewed pstack-codex checkout")
+    update.add_argument("--output", required=True, type=Path, help="new outside review directory")
+    update.add_argument("--offline", action="store_true")
+    update.add_argument("--refresh-marketplace", action="store_true")
     agent = commands.add_parser("agents", help="manage owned project role files", allow_abbrev=False)
     agent.add_argument("action", choices=("install", "update", "status", "remove"))
     agent.add_argument("--routes", type=Path, help="explicit model/effort map for install or update")
@@ -70,6 +75,9 @@ def dispatch(args):
 
     root = Path.cwd().resolve()
     action = args.command
+    if action == "update":
+        from pstack_update import update
+        return update(args)
     if action == "doctor":
         info = capabilities()
     if action in ("doctor", "check", "status", "diff") or (action == "agents" and args.action == "status"):
@@ -185,6 +193,8 @@ def main(legacy):
         result = dispatch(parser().parse_args(argv))
         if result is not None:
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))
+            if result.get("source_status") == "failed":
+                return 2
             return 0 if result.get("ok", True) else 1
         return 0
     except ImportError as exc:

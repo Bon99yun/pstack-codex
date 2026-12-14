@@ -1,5 +1,6 @@
 """Rebuild the Codex distribution from the tracked pstack tree and native files."""
 import argparse
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -26,7 +27,7 @@ NATIVE.update(f"skills/poteto-mode/playbooks/{name}.md" for name in NATIVE_BOOKS
 NATIVE.update(f"agents/pstack-{role}.toml" for role in
               ("explorer", "implementer", "reviewer", "verifier", "writer", "experimenter", "comment-sicko"))
 NATIVE.update(f"scripts/pstack_{module}.py" for module in
-              ("agents", "cli", "contract", "flow", "git", "guard", "integration", "jobs", "migration", "protocol", "rpc", "runners", "usage"))
+              ("agents", "cli", "contract", "flow", "git", "guard", "integration", "jobs", "migration", "protocol", "rpc", "runners", "update", "usage"))
 NATIVE.update({"RUNS.md", "examples/inspect.json", "examples/edit.json", "examples/pipeline.json", "schemas/result.json", "scripts/locate.py"})
 
 DESCRIPTIONS = {
@@ -374,6 +375,10 @@ def build(output, check=False, records=None):
             target.write_bytes(data)
             target.chmod(0o755 if executable else 0o644)
 
+    tools = ("sync.py", "sources.py", "sources.json", "verify.py", "port.py", "guidance.py", "fixtures/skills.tsv")
+    checks = {name: hashlib.sha256((HERE / name).read_bytes()).hexdigest() for name in tools}
+    manifest = {"tools": checks, "vendor": sorted(sources.vendor())}
+    emit(Path("scripts/update-inputs.json"), (json.dumps(manifest, indent=2) + "\n").encode())
     for native in sorted(NATIVE):
         source = DEST / native
         if not source.is_file():
