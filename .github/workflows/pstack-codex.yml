@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, macos-15]
+        # Exercise the Intel sandbox here and arm64 on local developer machines.
+        os: [ubuntu-22.04, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     steps:
@@ -32,6 +33,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            if ! command -v bwrap; then
+              sudo apt-get update -qq
+              sudo apt-get install -y --no-install-recommends bubblewrap
+            fi
+            bwrap --version
+          fi
           rustbin=$(dirname "$(rustup which rustc)")
           export HOME="$RUNNER_TEMP/setup" CODEX_HOME="$RUNNER_TEMP/setup/codex"
           mkdir -p "$CODEX_HOME"
@@ -40,6 +48,7 @@ jobs:
             jsonschema==4.25.1 psutil==7.1.3 websockets==15.0.1 ruff==0.17.7
           case "$(uname -s)-$(uname -m)" in
             Darwin-arm64) bun=darwin-aarch64 ;;
+            Darwin-x86_64) bun=darwin-x64 ;;
             Linux-x86_64) bun=linux-x64 ;;
             *) exit 1 ;;
           esac

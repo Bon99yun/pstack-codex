@@ -19,21 +19,34 @@ case "$1" in
   unit)
     ruff check codex
     python codex/port.py --check
-    python codex/test_close_agent.py -v
-    python codex/test_live.py -v
-    python codex/test_sync.py -v
-    python codex/test_runners.py -v
-    python codex/test_migration.py -v
-    python codex/test_workflow.py -v
+    failed=0
+    for suite in close_agent live sync runners migration workflow; do
+      if ! python "codex/test_$suite.py" -v; then
+        echo "::error::test_$suite failed"
+        failed=1
+      fi
+    done
+    exit "$failed"
     ;;
   native)
-    python codex/verify.py
-    python codex/test_native.py
-    python codex/test_native.py --upgrade
+    failed=0
+    for suite in install native upgrade; do
+      case "$suite" in
+        install) command=(python codex/verify.py) ;;
+        native) command=(python codex/test_native.py) ;;
+        upgrade) command=(python codex/test_native.py --upgrade) ;;
+      esac
+      if ! "${command[@]}"; then
+        echo "::error::Codex $suite failed"
+        failed=1
+      fi
+    done
+    exit "$failed"
     ;;
   tools)
     case "$(uname -s)-$(uname -m)" in
       Darwin-arm64) os=darwin_aarch64; hash=65f22a4f047738ec742667b3247e836a86ebf06eabc12655c3dee00637e37866 ;;
+      Darwin-x86_64) os=darwin; hash=c2fee70250444e46c1106a27bddfef948d1e563eef431eaac05bb946b2f73d3a ;;
       Linux-x86_64) os=linux; hash=47bf4bbd78f70c2e9670598ab7124d92b6efb7330ff33e5fbb4030f6fd72e4e4 ;;
       *) exit 1 ;;
     esac

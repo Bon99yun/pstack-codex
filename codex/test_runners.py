@@ -7,11 +7,14 @@ import asyncio
 import json
 import os
 import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 import test_workflow as workflow
 from pstack_integration import run_test
+from pstack_runners import prepare, verdict
 
 FILES = {"npm": "calc.test.mjs", "bun": "calc.test.js", "cargo": "calc.rs"}
 NODE = """import test from 'node:test'
@@ -110,6 +113,30 @@ class Runners(unittest.TestCase):
 
     def test_cargo_no_verdict(self):
         self.rejected("cargo", "", "#[test] fn e(){std::process::exit(0)}", "syntax error", "#[test] #[ignore] fn e(){}")
+
+    def test_minimal_filesystem(self):
+        spec = self.fixture("npm")
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory).resolve()
+            (home / "codex").mkdir()
+            (home / "outside").write_text("not a test input")
+            (self.w.root / "tests" / FILES["npm"]).write_text("""import test from 'node:test'
+import {readFileSync} from 'node:fs'
+import assert from 'node:assert/strict'
+test('only prepared inputs', () => {
+  assert.equal(readFileSync('left.txt','utf8').trim(), 'original')
+  assert.throws(() => readFileSync('../outside'))
+})
+""")
+            env = {"PATH": "/usr/bin:/bin", "CODEX_HOME": str(home / "codex")}
+            cwd, args = prepare(self.w.root, home, spec, env)
+            result = subprocess.run([self.real, *args], check=False, env=env, cwd=cwd, capture_output=True, timeout=25)
+            # Report only known categories from the public synthetic fixture.
+            markers = ("no such file", "operation not permitted", "permission denied", "bwrap:",
+                       "not found", "invalid", "unrecognized", "panic", "error:", "not ok")
+            details = (result.stderr + result.stdout).lower()
+            self.assertEqual(result.returncode, 0, [m for m in markers if m.encode() in details])
+            self.assertEqual(verdict(spec, home, result.returncode, result.stdout), 0)
 
     def test_network_and_configuration(self):
         spec = self.fixture("npm")

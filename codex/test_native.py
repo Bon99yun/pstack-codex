@@ -430,13 +430,16 @@ exec "$REAL_CODEX" "$@"
 def check_pipeline(project):
     tests = project.root / "tests"
     tests.mkdir()
-    (tests / "test_pair.py").write_text("""import unittest
+    (tests / "test_pair.py").write_text("""import errno
+import unittest
 from pathlib import Path
 
 class Pair(unittest.TestCase):
     def test_both(self):
-        with self.assertRaises(PermissionError):
+        with self.assertRaises(OSError) as denied:
             Path("sandbox-escape").write_text("should fail")
+        self.assertIn(denied.exception.errno, {errno.EPERM, errno.EACCES, errno.EROFS})
+        self.assertFalse(Path("sandbox-escape").exists())
         self.assertEqual(Path("right.txt").read_text().strip(), "new-right")
         self.assertEqual(Path("left.txt").read_text().strip(), "fixed-left")
 """)

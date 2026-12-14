@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -61,7 +62,11 @@ def prepare(tree, home, test, env):
     selected = "tests/" + name
     require((project / selected).is_file(), "missing test in prepared project")
     binary = tool(kind, tree)
-    roots = {binary.parent, project, Path("/usr"), Path("/bin")}
+    roots = {binary.parent, project}
+    if sys.platform == "linux":
+        # The second sandbox stage re-enters Codex to install seccomp. Its
+        # executable may be outside :minimal (e.g. a user-local installation).
+        roots.add(tool("codex", tree))
     if kind == "cargo":
         manifest = tomllib.loads((project / "Cargo.toml").read_text())
         require(manifest.keys() == {"package"} and {"name", "version"} <= manifest["package"].keys()
