@@ -1,11 +1,11 @@
 {
   "name": "pstack",
-  "version": "0.15.51-codex.5",
+  "version": "0.15.51-codex.6",
   "description": "Explicit Codex workflows for design, debugging, verification and review. Adapted from pstack by Lauren Tan.",
   "license": "MIT",
   "skills": "./skills/",
   "interface": {
     "displayName": "pstack for Codex",
-    "shortDescription": "Design, build and verify changes with pstack."
+    "shortDescription": "Start with $pstack:poteto-help or $pstack:poteto-mode."
   }
 }

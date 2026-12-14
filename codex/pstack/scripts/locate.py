@@ -1,5 +1,6 @@
 """Print the enabled pstack launcher's absolute path. Standalone, no cache layout assumptions."""
 
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -7,7 +8,9 @@ import sys
 import threading
 
 
-def find():
+def find(skill_name="swarm"):
+    if not skill_name or not all(c in "abcdefghijklmnopqrstuvwxyz0123456789-" for c in skill_name):
+        raise ValueError
     with subprocess.Popen(["codex", "app-server", "--stdio"], text=True, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
         def call(method, params, number=None):
@@ -29,7 +32,7 @@ def find():
             call("initialized", {})
             data, = call("skills/list", {"cwds": [str(Path.cwd())], "forceReload": True}, 2)["data"]
             skill, = [s for s in data["skills"] if s.get("pluginId") == "pstack@pstack-codex"
-                      and s.get("enabled") and s["name"] == "pstack:swarm"]
+                      and s.get("enabled") and s["name"] == "pstack:" + skill_name]
         finally:
             timer.cancel()
             proc.terminate()
@@ -37,10 +40,12 @@ def find():
                 proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 proc.kill()
-    path = Path(skill["path"]).resolve(strict=True)
+    path = Path(skill["path"])
+    if not path.is_absolute() or not path.is_file() or path.resolve(strict=True) != path:
+        raise ValueError
     root = path.parents[2]
     launcher = root / "scripts/pstack_codex.py"
-    if (path != root / "skills/swarm/SKILL.md" or not launcher.is_file()
+    if (path != root / "skills" / skill_name / "SKILL.md" or not launcher.is_file()
             or launcher.resolve() != launcher
             or json.loads((root / ".codex-plugin/plugin.json").read_bytes())["name"] != "pstack"):
         raise ValueError
@@ -48,7 +53,14 @@ def find():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--root", action="store_true", help="print plugin directory for examples and tools")
+    group.add_argument("--skill", metavar="NAME", help="print an enabled pstack skill directory, e.g. statechart")
+    args = parser.parse_args()
     try:
-        print(find())
+        entry = find(args.skill or "swarm")
+        root = entry.parents[1]
+        print(root / "skills" / args.skill if args.skill else root if args.root else entry)
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError):
-        sys.exit("No unique enabled pstack:swarm launcher. Check codex plugin list --json and project policy.")
+        sys.exit("No unique enabled pstack skill or launcher. Check codex plugin list --json and project policy.")

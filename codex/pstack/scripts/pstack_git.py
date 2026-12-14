@@ -223,7 +223,8 @@ def transfer(action, root, folder, state, row, save, recheck=None):
         require(not dirty(root, *row["changes"]), "checkout changed during apply")
         git(root, "apply", "-", data=patch)
         if recheck:
-            require(snapshot(root, row["write_paths"]) == (row["changes"], patch),
+            recheck(applied=True)
+            require(snapshot(root, row["write_paths"], row["changes"]) == (row["changes"], patch),
                     "inspect applied files, checkout differs from verified bundle")
         row["transfer"] = "applied"
     else:

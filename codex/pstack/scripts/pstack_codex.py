@@ -2,7 +2,7 @@
 # requires-python = ">=3.9"
 # dependencies = ["websockets==15.0.1", "jsonschema==4.25.1", "psutil==7.1.3", "tomli==2.2.1; python_version < '3.11'"]
 # ///
-"""Launch a pstack workflow or opt into a Codex session with pstack.close_agent."""
+"""Launch a pstack workflow or opt into a Codex session with the pstack runtime release tool."""
 
 import argparse
 import asyncio

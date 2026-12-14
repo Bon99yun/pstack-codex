@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from pstack_contract import (PLUGIN, ROLES, atomic, digest, encode, private, read_json,
-                             require, role_file, tomllib)
+                             require, role_file, routes as validate_routes, tomllib)
 
 
 def render(routes):
@@ -21,12 +21,34 @@ def render(routes):
     return files
 
 
+MANIFEST = ".pstack-agents.json"
+
+
+def manifest(files, routes):
+    return {"version": PLUGIN["version"], "routes": routes,
+            "files": {k: digest(v) for k, v in files.items()}}
+
+
+def verified_installation(root):
+    """Only current, byte-for-byte reproducible private role files qualify."""
+    status = activate(root, "status", {})
+    require(status["owned"], "no owned project agents")
+    choices = validate_routes(status["routes"])
+    folder = Path(status["directory"])
+    expected = render(choices)
+    expected[MANIFEST] = encode(manifest(expected, choices))
+    for name, data in expected.items():
+        require(private(folder / name).read_bytes() == data,
+                "expected unchanged current project agents, review agents status and update")
+    return {(folder / name).relative_to(root).as_posix() for name in expected}
+
+
 def activate(root, action, routes):
     folder = root / ".codex" / "agents"
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     require(action == "status" or (folder.parent.resolve() != home.resolve() and root != Path.home().resolve()),
             "project agents cannot modify the user Codex home")
-    record = folder / ".pstack-agents.json"
+    record = folder / MANIFEST
     for directory in (folder.parent, folder):
         if os.path.lexists(directory):
             require(directory.is_dir() and not directory.is_symlink(), "redirected agent directory")
@@ -60,8 +82,7 @@ def activate(root, action, routes):
             require(candidate.name not in files and f"{existing}.toml" not in files,
                     "user agent name or file already exists")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    new = {"version": PLUGIN["version"], "routes": routes,
-           "files": {k: digest(v) for k, v in files.items()}}
+    new = manifest(files, routes)
     for name, raw in files.items():
         target = folder / name
         if owned:

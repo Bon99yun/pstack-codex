@@ -3,7 +3,11 @@ name: no-prose
 description: "Audit unstructured agent-facing prose, replace enforceable rules with code, types, lints, and tests, and prune remaining text by blinded ablation. Use for $pstack:no-prose."
 ---
 
-Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization. Resolve sibling skills as `../<name>/SKILL.md` from this file.
+Invoke explicitly with `$pstack:no-prose`.
+
+Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
+
+Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
 
 # No prose
 
@@ -16,6 +20,8 @@ Scope defaults to the repository root, or to the directories and files the calle
 List every unstructured agent-facing file in scope, including `AGENTS.md`, project rules and `.agents/skills/**`, and architecture or spec docs. For multi-file audits, record each file's byte size and total bytes before and after edits. Classify each individual claim, not just whole files, into restates code or types, mechanically enforceable, or irreducible judgment call.
 
 ## 2. Enforce first and delete dead prose
+
+For a read-only audit, propose changes in chat and stop before edits. Without approved independent trials report insufficient evidence and keep disputed prose.
 
 Apply the **principle-encode-lessons-in-structure** skill before ablating any prose.
 

@@ -1,3 +1,5 @@
+> Illustrative Notes fixture only. This plugin does not ship Notes or control-notes. Discover the real project commands and verify them in approved scratch space.
+
 # Notes verification map
 
 This directory is the maintained source for verifying the user-facing behavior of Notes. Read the index before driving the app, then use the matching feature file as the recipe.
@@ -5,7 +7,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Baseline preconditions
 
 - Launch Notes at `http://127.0.0.1:4173` with a disposable data directory.
-- Set `NOTES_DATA_DIR=/tmp/notes-verify-$RUN_ID` so concurrent runs do not share state.
+- Set `NOTES_DATA_DIR="$(mktemp -d)"` so concurrent runs do not share state.
 - Seed notes titled `Quarterly plan` and `Grocery list`.
 - Put `control-notes` and the `notes` CLI on `PATH`.
 - Run `control-notes doctor` and require the expected URL, data directory, and build revision.

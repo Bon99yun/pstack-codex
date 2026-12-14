@@ -50,6 +50,19 @@ if ARGS[:4] == ["sandbox", "-P", ":read-only", "--"]:
 if ARGS == ["--version"]:
     print("codex-cli fixture")
     sys.exit()
+if ARGS == ["debug", "prompt-input"]:
+    tools = {"spawn_agent": {"required": ["task_name", "message"],
+                             "properties": dict.fromkeys(("task_name", "message", "fork_turns"))},
+             "wait_agent": {"properties": {"timeout_ms": {}}}, "list_agents": {},
+             "interrupt_agent": {"properties": {"target": {}}}}
+    if MODE == "missing-tools":
+        del tools["wait_agent"]
+    count = 2 if MODE == "few-slots" else 4
+    text = f"<multi_agent_role>\nThere are {count} available concurrency slots, including you.\n</multi_agent_role>"
+    print(json.dumps([dict(type="additional_tools", role="developer", tools=[
+        dict(name="collaboration", tools=[dict(name=k, parameters=v) for k, v in tools.items()])]),
+        dict(role="developer", content=[dict(text=text if MODE != "unknown-slots" else "")])]))
+    sys.exit()
 if "--help" in ARGS:
     print("--remote --output-schema --stdio --strict-config")
     sys.exit()
@@ -193,10 +206,13 @@ for line in sys.stdin:
             agents["max_concurrent_threads_per_session"] = 1
         if MODE == "negative-depth":
             agents["max_depth"] = -1
+        if MODE == "subagent-default":
+            agents["default_subagent_model"] = "other"
         reply(config={"agents": agents})
     elif method == "model/list":
         second = params.get("cursor") == "next"
         entry = dict(model="other" if second else "default",
+                     defaultReasoningEffort="high" if second else "low",
                      supportedReasoningEfforts=[{"reasoningEffort": "low"}, {"reasoningEffort": "high"}])
         reply(data=[entry], nextCursor=None if second else "next")
     elif method == "thread/start":
@@ -211,6 +227,8 @@ for line in sys.stdin:
         log("thread", model=model, effort=effort, fields=sorted(params), worker=WORKER, sandbox=sandbox)
         reply(thread={"id": thread_id}, model="mismatch" if WORKER and MODE == "mismatch" else model,
               modelProvider="fixture", reasoningEffort=effort, approvalPolicy="on-request",
+              runtimeWorkspaceRoots=[str(CWD), "/other"] if WORKER and MODE == "extra-runtime" else [str(CWD)],
+              approvalsReviewer="other" if WORKER and MODE == "reviewer" else "user",
               sandbox=sandbox, cwd=str(CWD))
     elif method == "turn/start":
         turn(params)

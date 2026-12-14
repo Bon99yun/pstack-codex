@@ -77,7 +77,11 @@ def invoke(sandbox, env, prompt, fail=False):
         if result.returncode:
             raise ValueError(result.stderr[-1200:])
         assert len(requests) == 1 and "fixture" in result.stdout
-        return json.dumps(requests[0]["input"], ensure_ascii=False)
+        snapshot = requests[0]["input"]
+        assert "pstack__close_agent" not in json.dumps([x for x in snapshot if x.get("type") == "additional_tools"])
+        assert requests[0]["model"] and not any(t.get("name") == "pstack"
+            for item in snapshot if item.get("type") == "additional_tools" for t in item.get("tools", []))
+        return json.dumps(snapshot, ensure_ascii=False)
 
 
 PLUGIN = "pstack@pstack-codex"
@@ -123,12 +127,85 @@ def check_injection(work, env, cached):
         assert re.findall(r"<name>pstack:([\w-]+)</name>", payload) == [name], name
         record = (cached / "skills" / name / "SKILL.md").read_text()
         assert json.dumps(record.strip(), ensure_ascii=False)[1:-1] in payload, name
+        expected_path = cached / "skills" / name / "SKILL.md"
+        assert f"<path>{expected_path}</path>" in payload, name
+        assert 'permission_profile' in payload and ':root' in payload and ':workspace' not in payload
         contract(name, record, (step, proof))
     for prompt in ("Explain how the project works.", "Split this into independent reviews.",
                    "$pstack:not-a-skill inspect the project"):
         assert "<name>pstack:" not in invoke(work, env, prompt)
+    combined = invoke(work, env, "$pstack:how 저장 경로와 $pstack:why 결정 이유를 읽기 전용으로 확인")
+    assert sorted(re.findall(r"<name>pstack:([\w-]+)</name>", combined)) == ["how", "why"]
     assert "<name>pstack:how</name>" in invoke(work, env, "$pstack:how fixture failure", fail=True)
-    print("60 explicit workflows, 3 no-injection controls and synthetic failure verified")
+    print("60 explicit workflows, Korean multi-skill prompt, 3 no-injection controls and synthetic failure verified")
+
+
+
+# Apply the same structural checks to a proposed refresh and installed bytes.
+# Keep legitimate code identifiers such as the GitHub API's cursor and automation
+# author IDs. Only executable host instructions in scripts count as host drift.
+FOREIGN = re.compile(
+    r"(?i)\.(?:cursor|claude)(?:/|\\)|agent-transcripts|cloud_base_branch|"
+    r"\b(?:AskUserQuestion|TaskOutput|TodoWrite|BashTool|AskQuestion|subagent_type|generalPurpose|"
+    r"run_in_background|invoke_subagent|send_input|resume_agent)\b|"
+    r"(?<![\w./])/(?:loop|deslop|visualize)\b|~/(?:\.codex/sessions|\.codex/skills)|"
+    r"/Users/|/home/|\.codex/plugins/cache/|\.codex/skills/|"
+    r"\b(?:spawn|launch|delegate to) (?:all|one|each|a|N|\d+) (?:sub)?agents?\b|"
+    r"\b(?:always|automatically) delegate|delegate implementation|"
+    r"wait_agent\s*\(\s*(?:\{\s*)?[\x22']?ids?\b|"
+    r"(?:^|\s)(?:use|select|choose|model\s*[:=])\s*[\x60\x22']?(?:gpt-\d|opus\b|sonnet\b|haiku\b)|"
+    r"\$pstack:[\w-]+/SKILL\.md|<skill dir>/|`a bounded local loop`")
+LOCAL_LINK = re.compile(r"\]\(([^)\n]+)\)")
+RESOURCE = re.compile(r"(?:`|\$skill_dir/|\$plugin_root/)((?:scripts|references|playbooks)/[\w./-]+)")
+
+
+def distribution_issues(root):
+    root = root.resolve()
+    names = {f.parent.name for f in (root / "skills").glob("*/SKILL.md")}
+    for file in root.rglob("*"):
+        if not file.is_file() or file.name in ("LICENSE", "bun.lock"):
+            continue
+        rel = file.relative_to(root)
+        text = file.read_text()
+        if FOREIGN.search(text):
+            yield f"unsupported instructions: {rel}"
+        if rel.parts[0] == "agents" and file.suffix == ".toml" and re.search(
+                r"(?m)^\s*(?:model|model_reasoning_effort|sandbox_mode|approval_policy|model_provider)\s*=", text):
+            yield f"role overrides host defaults: {rel}"
+        if file.suffix != ".md":
+            continue
+        if LEAK.search(text) or re.search(r"(?m)^#+ .*\\n\\n", text):
+            yield f"review host instructions: {rel}"
+        if file.name == "SKILL.md":
+            if (f"Invoke explicitly with `$pstack:{file.parent.name}`." not in text or port.RULE not in text
+                    or (file.parent / "agents/openai.yaml").read_text() != port.POLICY):
+                yield f"explicit invocation or scope drift: {rel}"
+        for name in re.findall(r"\$pstack:([\w-]+)", text):
+            if name not in names:
+                yield f"unknown skill: {rel} -> {name}"
+        for name in re.findall(r"(?<![\w-])principle-[a-z][a-z-]+", text):
+            if name not in names:
+                yield f"unknown principle: {rel} -> {name}"
+        for href in LOCAL_LINK.findall(text):
+            if href.startswith(("https://", "http://")):
+                continue
+            target = href.split("#", 1)[0].strip("<>")
+            dest = (file.parent / target).resolve() if target else file
+            if Path(target).is_absolute() or not dest.is_relative_to(root) or not dest.exists():
+                yield f"broken or external local link: {rel} -> {href}"
+        for item in RESOURCE.finditer(text):
+            base = root if item.group().startswith("$plugin_root/") else file.parent
+            if item.group().startswith("$skill_dir/") and rel.parts[0] == "skills":
+                base = root / rel.parts[0] / rel.parts[1]
+            dest = (base / item[1]).resolve()
+            if not dest.is_relative_to(root) or not dest.exists():
+                yield f"missing resource: {rel} -> {item[1]}"
+    router = root / "skills/poteto-mode"
+    links = set(LOCAL_LINK.findall((router / "SKILL.md").read_text()))
+    expected = {f"../{name}/SKILL.md" for name in names if name.startswith("principle-")}
+    expected.update(f"playbooks/{p.name}" for p in (router / "playbooks").glob("*.md"))
+    for missing in sorted(expected - links):
+        yield f"missing route: {missing}"
 
 
 def check_files(root):
@@ -139,24 +216,10 @@ def check_files(root):
     books = Path("skills/poteto-mode/playbooks")
     assert {p.name for p in (root / books).glob("*.md")} == {
         p.name for p in (port.SOURCE / books).glob("*.md")}
-    banned = re.compile(
-        r"(?i)\.cursor|\.claude|\bclaude\b|\bcursor\b|agent-transcripts|"
-        r"subagent_type|run_in_background|generalPurpose|AskQuestion|"
-        r"cloud_base_branch|/loop\b|/deslop|`Task`|/Users/|/home/|"
-        r"\bspawn (?:all|one|each|a|N)\b|delegate implementation|"
-        r"\$pstack:[\w-]+/SKILL\.md")
-    for md in root.rglob("*.md"):
-        text = md.read_text()
-        assert not banned.search(text), (md, banned.search(text))
-        for href in re.findall(r"\]\(([^)# ]+)", text):
-            if "://" not in href:
-                assert (md.parent / href).exists(), (md, href)
-        for name in re.findall(r"\$pstack:([\w-]+)", text):
-            assert name in SKILLS, (md, name)
-        if md.name == "SKILL.md":
-            assert text.startswith(f"---\nname: {md.parent.name}\ndescription: ")
-            assert port.RULE in text, md
-            assert (md.parent / "agents/openai.yaml").read_text() == port.POLICY
+    issues = list(distribution_issues(root))
+    assert not issues, issues
+    for md in skills.glob("*/SKILL.md"):
+        assert md.read_text().startswith(f"---\nname: {md.parent.name}\ndescription: ")
     protocol = (root / "CODEX.md").read_text()
     for required in ("explicitly asks", "every slice sequentially", "spawn_agent",
                      "wait_agent", "close_agent", "disjoint paths", "No nested delegation"):
@@ -226,6 +289,18 @@ def check_commands(work, env, cached):
     run(log, "my log.tsv", "phase", "next", "why", "proof", "ok")
     rows = (work / "my log.tsv").read_text().splitlines()
     assert len(rows) == 3 and "\t'=no\ta b\t" in rows[1]
+    path = work / "결정 기록.tsv"
+    run(log, path, "phase", "  =unsafe", "why", "proof", "ok")
+    assert "\t'  =unsafe\t" in path.read_text()
+    initial = path.read_bytes()
+    alias = work / "redirect"
+    alias.symlink_to(path)
+    run(log, alias, "phase", "next", "why", "proof", "ok", code=1)
+    assert path.read_bytes() == initial
+    alias.unlink()
+    alias.write_text("existing")
+    run(log, alias, "phase", "next", "why", "proof", "ok", code=1)
+    assert alias.read_text() == "existing"
     run("git", "init", "-q")
     run("git", "-c", "user.name=fixture", "-c", "user.email=test@example.invalid",
         "commit", "--allow-empty", "-qm", "fixture")
@@ -252,11 +327,11 @@ def check_commands(work, env, cached):
 def smoke(source, ref):
     with tempfile.TemporaryDirectory(prefix="pstack test ") as tmp:
         home = Path(tmp).resolve()
-        work = home / "project"
+        work = home / "한글 프로젝트"
         work.mkdir()
-        (home / "codex").mkdir()
+        (home / "Codex 설정").mkdir()
         (home / "tmp").mkdir()
-        env = dict(HOME=str(home), CODEX_HOME=str(home / "codex"), TMPDIR=str(home / "tmp"),
+        env = dict(HOME=str(home), CODEX_HOME=str(home / "Codex 설정"), TMPDIR=str(home / "tmp"),
                    PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
 
         def cli(*args):
@@ -267,7 +342,8 @@ def smoke(source, ref):
         cli("marketplace", "add", source, *(["--ref", ref] if ref else []))
         result = json.loads(cli("add", PLUGIN, "--json"))
         cached = Path(result["installedPath"]).resolve()
-        assert cached.is_relative_to(home / "codex")
+        assert cached.is_relative_to(home / "Codex 설정")
+        assert result["version"] == json.loads((cached / ".codex-plugin/plugin.json").read_text())["version"]
         check_files(cached)
         # Verify the installed bytes and executable bits against this checkout too.
         port.build(cached, check=True)

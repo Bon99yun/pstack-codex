@@ -20,12 +20,14 @@ from verify import PLUGIN, capture, check_injection, check_server, invoke, port
 
 class Project:
     def __init__(self, folder, args):
-        self.root = folder / "tiny project"
+        self.root = folder / "작은 프로젝트"
         self.root.mkdir()
         home = folder / "home"
-        self.codex = home / ".codex"
+        self.codex = folder / "사용자 Codex"
+        home.mkdir()
+        (folder / 'tmp').mkdir()
         self.codex.mkdir(mode=0o700, parents=True)
-        self.env = dict(HOME=str(home), CODEX_HOME=str(self.codex), PATH=os.environ["PATH"],
+        self.env = dict(HOME=str(home), CODEX_HOME=str(self.codex), TMPDIR=str(folder / "tmp"), PATH=os.environ["PATH"],
                         GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
         self.run("git", "init", "-q")
         for side, token in (("left", "copper-41"), ("right", "sky-89")):
@@ -45,31 +47,42 @@ class Project:
         self.locator = folder / "locate.py"
         shutil.copyfile(self.cache / "scripts/locate.py", self.locator)
         assert Path(self.run(sys.executable, self.locator).strip()) == self.entry
+        assert Path(self.run(sys.executable, self.locator, "--root").strip()) == self.cache
+        for skill in ("poteto-mode", "show-me-your-work", "statechart"):
+            actual = self.run(sys.executable, self.locator, "--skill", skill).strip()
+            assert Path(actual) == self.cache / "skills" / skill
+        for invalid in ("../statechart", "missing", "pstack:statechart"):
+            self.run(sys.executable, self.locator, "--skill", invalid, code=1)
+        if getattr(args, "upgrade", False):
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.5"
+            assert self.cli("agents", "update")["version"] == installed["version"]
+            assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
-        self.trusted = self.config.read_text() + f'\n[projects."{self.root}"]\ntrust_level = "trusted"\n'
+        self.untrusted = self.config.read_text()
+        self.trusted = self.untrusted + f'\n[projects."{self.root}"]\ntrust_level = "trusted"\n'
         self.config.write_text(self.trusted)
         self.plan = folder / "plan.json"
         print("installed and discovered", installed["version"], flush=True)
 
     def previous(self, folder):
-        # Only the known local .4 tree. Replace the test marketplace in place.
+        # Only the known local .5 tree. Replace the test marketplace in place.
         source = folder / "market"
         source.mkdir()
         archive = subprocess.check_output(
-            ["git", "archive", "e3456ea0f073fd33bed91b62d0e59cfae362a5a5",
+            ["git", "archive", "a944c6ab3cd006eac74c8516ca226e33f109ce30",
              ".agents/plugins/marketplace.json", "codex/pstack"], cwd=port.HERE.parent, env=self.env)
         subprocess.run(["tar", "-xf", "-"], input=archive, cwd=source, env=self.env, check=True)
         self.run("codex", "plugin", "marketplace", "add", source)
         old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
         old_path = Path(old["installedPath"]).resolve()
-        assert old["version"] == "0.15.51-codex.4" and old_path.is_relative_to(self.codex)
+        assert old["version"] == "0.15.51-codex.5" and old_path.is_relative_to(self.codex)
         check_server(self.root, self.env, old_path)
-        assert not (old_path / "scripts/pstack_integration.py").exists()
+        self.run(sys.executable, old_path / "scripts/pstack_codex.py", "agents", "install")
         shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
         self.run("codex", "plugin", "remove", PLUGIN)
         assert not old_path.exists()
-        print("isolated .4 installation and local marketplace refresh passed", flush=True)
+        print("isolated .5 installation and local marketplace refresh passed", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180)
@@ -108,7 +121,14 @@ def read(name):
     return dict(id=name, role="explorer", prompt=f"Read only {name}.txt and report the trimmed value.")
 
 
-def check_native_child(project):
+def close_tool(number, target):
+    # This dynamic tool is exposed inside Code Mode on 0.177.4.
+    code = "text(await tools.pstack__close_agent(" + json.dumps({"target": target}) + "))"
+    return dict(type="custom_tool_call", namespace="functions", name="exec",
+                id=f"f{number}", call_id=f"call{number}", input=code)
+
+
+def check_native_child(project, route=None):
     # Exercise the CLI's own spawn, wait and release flow with synthetic responses.
     # Only the role's developer instructions identify the child request.
     turns = []
@@ -130,8 +150,8 @@ def check_native_child(project):
                         message="Report the fixture result without further actions.", task_name="check")
         if number == 2 and "NATIVE_FIXTURE_RESULT" not in json.dumps(body["input"]):
             return tool("collaboration", "wait_agent", timeout_ms=10000)
-        if number <= 3 and not any(i.get("name") == "close_agent" for i in body["input"]):
-            return tool("pstack", "close_agent", target="/root/check")
+        if number <= 3 and not any(i.get("type") == "custom_tool_call_output" for i in body["input"]):
+            return close_tool(number, "/root/check")
         return "fixture"
 
     with capture(respond) as (_, number):
@@ -142,7 +162,25 @@ def check_native_child(project):
                                 stdin=subprocess.DEVNULL, capture_output=True)
         assert result.returncode == 0
         events = [json.loads(line) for line in result.stderr.splitlines() if line.startswith('{"event":')]
-        assert len(children) == 1 and children[0]["model"] == turns[0]["model"]
+        assert len(children) == 1
+        tools = {ns["name"]: {t["name"]: t for t in ns["tools"]} for msg in turns[0]["input"]
+                 if msg.get("type") == "additional_tools" for ns in msg["tools"]}
+        collab = tools["collaboration"]
+        assert "close_agent" not in collab and "pstack" not in tools
+        assert "pstack__close_agent(args: { target: string;" in tools["functions"]["exec"]["description"]
+        assert set(collab["wait_agent"]["parameters"]["properties"]) == {"timeout_ms"}
+        for name in ("send_message", "followup_task"):
+            assert set(collab[name]["parameters"]["required"]) == {"target", "message"}
+        assert set(collab["interrupt_agent"]["parameters"]["required"]) == {"target"}
+        assert set(collab["spawn_agent"]["parameters"]["required"]) == {"task_name", "message"}
+        assert {"model", "reasoning_effort", "fork_turns", "agent_type"} <= set(
+            collab["spawn_agent"]["parameters"]["properties"])
+        if route:
+            assert children[0]["model"] == route["model"] != turns[0]["model"]
+            assert children[0]["reasoning"]["effort"] == route["effort"]
+        else:
+            assert children[0]["model"] == turns[0]["model"]
+            assert children[0].get("reasoning", {}).get("effort") == turns[0].get("reasoning", {}).get("effort")
         assert "NATIVE_FIXTURE_RESULT" in json.dumps(turns)
         assert "close_agent" in json.dumps(turns[0])
         release, = [e for e in events if e["event"] == "unloaded"]
@@ -150,7 +188,62 @@ def check_native_child(project):
         assert [e["event"] for e in events if e.get("thread") == release["thread"]] == [
             "turn", "close_agent", "thread/closed", "unloaded"]
     project.config.write_text(project.trusted)
-    print("native role instructions, inherited model, child result and confirmed close_agent passed", flush=True)
+    print("native exposed schema, role instructions,",
+          "explicit route" if route else "inheritance", "and confirmed close_agent passed", flush=True)
+
+
+def check_interrupt(project):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def respond(body):
+        if "Trace one real input from the public entry point" in json.dumps(body["input"]):
+            started.set()
+            release.wait(20)
+            return "late"
+        calls.append(body)
+        i = len(calls)
+
+        def tool(name, ns="collaboration", **args):
+            return dict(type="function_call", namespace=ns, name=name, id=f"f{i}", call_id=f"c{i}",
+                        arguments=json.dumps(args))
+
+        if i == 1:
+            return tool("spawn_agent", agent_type="pstack-explorer", fork_turns="none",
+                        message="Wait for cancellation.", task_name="stop")
+        if i == 2:
+            started.wait(8)
+            return tool("list_agents")
+        if i == 3:
+            return tool("interrupt_agent", target="/root/stop")
+        if i == 4:
+            return tool("list_agents")
+        if i == 5:
+            return close_tool(i, "/root/stop")
+        return "fixture"
+
+    with capture(respond) as (_, number):
+        project.config.write_text(provider(project, number))
+        try:
+            result = subprocess.run([sys.executable, project.entry, "--exec", "--trace",
+                                     "Delegate to pstack-explorer, interrupt, check and release it."],
+                                    cwd=project.root, env=project.env, text=True, timeout=45,
+                                    stdin=subprocess.DEVNULL, capture_output=True)
+            assert started.is_set() and not result.returncode
+            outputs = [json.loads(item["output"]) for item in calls[-1]["input"]
+                       if item["type"] == "function_call_output"]
+            assert outputs[0]["task_name"] == "/root/stop"
+            for index, status in ((1, "running"), (3, "interrupted")):
+                assert any(x["agent_name"] == "/root/stop" and x["agent_status"] == status
+                           for x in outputs[index]["agents"])
+            assert outputs[2]["previous_status"] == "running"
+            answer, = [item for item in calls[-1]["input"] if item["type"] == "custom_tool_call_output"]
+            closed = json.loads(answer["output"][-1]["text"])
+            assert closed["status"] == "unloaded" and closed["historyDeleted"] is False
+        finally:
+            release.set()
+            project.config.write_text(project.trusted)
+    print("native running, previous_status, interrupted and confirmed unloaded passed", flush=True)
 
 
 def provider(project, number):
@@ -163,21 +256,72 @@ wire_api = "responses"
 
 
 def check_native(project):
+    def denied(_):
+        if len(requests) == 1:
+            patch = "*** Begin Patch\n*** Add File: forbidden.txt\n+fixture\n*** End Patch"
+            return dict(type="custom_tool_call", namespace="functions", name="exec",
+                        id="denied", call_id="denied", input=f"text(await tools.apply_patch({json.dumps(patch)}))")
+        return "fixture"
+
+    with capture(denied) as (requests, number):
+        project.config.write_text(provider(project, number))
+        project.run("codex", "exec", "--ephemeral", "--sandbox", "read-only", "$pstack:how test. No changes.")
+        assert len(requests) == 2 and not (project.root / "forbidden.txt").exists()
+        output, = [x for x in requests[-1]["input"] if x["type"] == "custom_tool_call_output"]
+        assert "approval request failed" in json.dumps(output)
+        project.config.write_text(project.trusted)
+        print("read-only CLI rejected the synthetic patch and preserved the checkout", flush=True)
+
     for example in ("inspect", "edit"):
         result = project.cli("check", project.cache / "examples" / f"{example}.json")
         assert len(result["tasks"]) == 2 and not result["authorized"]
     pipeline = project.cli("check", project.cache / "examples/pipeline.json")
     assert len(pipeline["tasks"]) == 5 and not pipeline["authorized"]
     before = invoke(project.root, project.env, "Describe the project. No agents.")
+    project.config.write_text(project.untrusted)
     installed = project.cli("agents", "install")["installed"]
     assert len(installed) == 7
+    info = project.cli("doctor")
+    assert info["project_agents"] == installed and not info["native"]["roles"]
+    assert project.config.read_text() == project.untrusted
+    assert "pstack-explorer: {" not in invoke(project.root, project.env, "No agents.")
+    project.config.write_text("agents.enabled = false\n" + project.trusted)
+    disabled = project.cli("doctor")
+    assert disabled["project_agents"] == installed and not disabled["native"]["available"]
+    assert not disabled["native"]["roles"] and disabled["parallel_limit"] is None
+    project.config.write_text(project.trusted)
     project.cli("agents", "update")
+    current = project.cli("doctor")
+    native = current["native"]
+    assert sorted(native["roles"]) == [Path(x).stem for x in installed]
+    assert native["available"] and native["model_listing"] and not native["native_close"]
+    assert current["parallel_limit"] == native["slots"] - 1
+    nested = project.root / "하위 폴더"
+    nested.mkdir()
+    (project.root / "AGENTS.md").write_text("Root marker root-guidance.\n")
+    (nested / "AGENTS.override.md").write_text("Nested marker nested-guidance.\n")
+    body = invoke(nested, project.env, "$pstack:how 지침 확인. No agents.")
+    assert "root-guidance" in body and "nested-guidance" in body and "<name>pstack:how</name>" in body
+    for args, expected in [(("agents", "status"), installed), (("doctor",), str(project.root))]:
+        data = subprocess.check_output([sys.executable, project.entry, *args], cwd=nested,
+                                       env=project.env, timeout=35)
+        assert json.loads(data)["owned" if len(args) == 2 else "git_root"] == expected
+    (project.root / "AGENTS.md").unlink()
+    (nested / "AGENTS.override.md").unlink()
+    print("custom CODEX_HOME, nested instructions, untrusted, disabled and trusted role probes passed", flush=True)
     loaded = invoke(project.root, project.env, "Describe the project. No agents.")
     assert "agent_type" in loaded
     for name in installed:
         marker = Path(name).stem + ": {"
         assert marker in loaded and marker not in before, name
     check_native_child(project)
+    check_interrupt(project)
+    model, efforts = next((name, modes) for name, modes in current["models"].items()
+                          if name != current["model"] and modes)
+    route = dict(model=model, effort=efforts[0])
+    project.plan.write_text(json.dumps({"explorer": route}))
+    project.cli("agents", "update", "--routes", project.plan)
+    check_native_child(project, route)
     project.cli("agents", "remove")
     removed = invoke(project.root, project.env, "Describe the project. No agents.")
     assert all(Path(name).stem + ": {" not in removed for name in installed)
@@ -208,13 +352,19 @@ def check_native(project):
 
     with capture(respond) as (requests, number):
         project.define("blocked", [read("blocked")], max_parallel=2)
-        for setting in ("agents.enabled = false", "agents.max_concurrent_threads_per_session = 1"):
+        for setting in ("agents.enabled = false", "agents.max_concurrent_threads_per_session = 1",
+                        "agents.max_threads = 1", "agents.max_depth = 0"):
             project.config.write_text(setting + "\n" + provider(project, number))
             project.run(sys.executable, project.entry, "run", project.plan, "--delegate", code=2)
         assert not requests
         project.config.write_text(provider(project, number))
         info = project.cli("doctor")
         assert info["managed"] and info["close_agent"]
+        project.define("too-many", [read("left")], max_parallel=info["parallel_limit"] + 1)
+        project.run(sys.executable, project.entry, "run", project.plan, "--delegate", code=2)
+        project.define("unsupported", [dict(read("left"), model="unsupported-fixture")])
+        project.run(sys.executable, project.entry, "run", project.plan, "--delegate", code=2)
+        assert not requests
         print(info["version"], "capabilities and launcher resolved", flush=True)
         effort = info["models"][info["model"]][0]
         project.define("pool", [read("left"), read("right"), read("bad")], max_parallel=2,
@@ -325,12 +475,16 @@ class Pair(unittest.TestCase):
             if task["task_id"] in ("review", "verify"):
                 assert result["bundle"]["worktree"] in json.dumps(body["input"])
         assert (project.root / "left.txt").read_text().strip() == "copper-41"
-        project.cli("apply", "pair", "bundle-1", "--confirm", "--digest", digest)
+        project.cli("agents", "install")
+        apply = ("apply", "pair", "bundle-1", "--confirm", "--digest", digest)
+        project.run(sys.executable, project.entry, *apply, code=2, error="clean base")
+        project.cli(*apply, "--with-project-agents")
         assert (project.root / "left.txt").read_text().strip() == "fixed-left"
         for index, value in enumerate((first_digest, digest)):
             project.cli("cleanup", "pair", f"bundle-{index}", "--confirm", "--digest", value)
         for author in ("left", "right"):
             project.cli("cleanup", "pair", author, "--confirm")
+        assert len(project.cli("agents", "remove")["removed"]) == 7
         print("real CLI DAG, two patches, read-only test, repair, review, usage, apply and cleanup passed", flush=True)
 
 
@@ -397,7 +551,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="start from the local .4 release")
+    parser.add_argument("--upgrade", action="store_true", help="start from the local .5 release")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

@@ -23,7 +23,7 @@
     },
     {
       "id": "cases",
-      "role": "writer",
+      "role": "implementer",
       "depends_on": ["design"],
       "inputs": { "design": ["decisions"] },
       "write_paths": ["tests/test_pair.py"],

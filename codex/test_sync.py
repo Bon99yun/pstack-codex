@@ -96,6 +96,28 @@ class Refresh(unittest.TestCase):
         self.mirror[path] = (self.mirror[path][0].replace("3. Pick the runners", "Do something else"), False)
         self.assertIn("converter needs review", str(self.generate()["conflicts"]))
 
+    def test_nested_host_and_resource_drift_block_candidate(self):
+        path = "skills/poteto-help/references/recipes.md"
+        self.mirror[path] = (self.mirror[path][0] + """
+Use gpt-99 for the first task.
+See [guide](missing-guide.md) and [outside](../../../../../README.md).
+Run `$pstack:missing`, `scripts/missing.sh` and `wait_agent(ids=[])`.
+""", False)
+        self.mirror["skills/bro/scripts/helper.sh"] = ("#!/bin/sh\nTaskOutput\n", True)
+        report = self.generate()
+        self.assertEqual(report["status"], "conflict")
+        for marker in (path, "missing-guide.md", "../../../../../README.md", "missing.sh",
+                       "unknown skill", "helper.sh"):
+            self.assertIn(marker, str(report["conflicts"]))
+
+    def test_unsupported_runtime_instructions_are_detected_individually(self):
+        import verify
+        for command in ("Use gpt-99", "wait_agent(ids=[])", "resume_agent", "/loop until done",
+                        ".codex/skills/custom", "AskUserQuestion", "launch 4 agents"):
+            self.assertRegex(command, verify.FOREIGN)
+        for technical in ("const cursor = page.endCursor", "CURSOR_AUTOMATION_ID", "loop-check.ts"):
+            self.assertNotRegex(technical, verify.FOREIGN)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,11 @@ name: swarm
 description: "Partition a task or compare attempts and consolidate coverage. Sequential by default."
 ---
 
-Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization. Resolve sibling skills as `../<name>/SKILL.md` from this file.
+Invoke explicitly with `$pstack:swarm`.
+
+Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
+
+Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
 
 # Swarm
 
@@ -12,7 +16,7 @@ Work directly and sequentially by default. Never delegate unless the user explic
 Open a plan with one entry per phase before launching anything.
 
 1. Frame
-2. Fan out
+2. Run passes
 3. Aggregate
 4. Report
 
@@ -24,7 +28,7 @@ Open a plan with one entry per phase before launching anything.
 
 4. Give each worker its own writable output when it writes. When workers verify or measure commits, each brief names the exact SHAs. A measurement brief also names the method (sample count, what one sample is, order). The worker records both in its result.
 
-## Phase B: Fan out
+## Phase B: Run passes
 
 Process every slice yourself in order, collecting the same report per slice. Only with an explicit user request for agents and available tools may independent slices run concurrently under the protocol. Keep shared writes with a single owner. Preserve the requested base SHA. Mark sequential comparisons as such, with no parallel timing or independent-review claim.
 
@@ -41,3 +45,5 @@ Read the terminal results. Drop a result that does not record the SHAs and metho
 ## Phase D: Report
 
 Return one consolidated in-chat report with a result table, issue one-liners, gaps or dropouts, and the race rule when used.
+
+For specifically requested native delegation, check the live `collaboration` schema and [protocol](../../CODEX.md) first. Check capacity with `list_agents`, use `spawn_agent` only for independent permitted slices and record each returned `task_name`. Collect updates with `wait_agent` and reconcile every result. Check `interrupt_agent` and release behavior in the protocol before cancelling. If a requested role, tool or capacity is missing, report it and continue safe work sequentially. Never duplicate a pending writer.

@@ -4,20 +4,21 @@ import json
 import re
 from pathlib import Path
 
+import guidance
 import sources
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parent / "pstack"
 DEST = HERE / "pstack"
 POLICY = "policy:\n  allow_implicit_invocation: false\n"
-RULE = """Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization. Resolve sibling skills as `../<name>/SKILL.md` from this file."""
+RULE = guidance.RULE
 
 # These host-specific workflows are maintained in the plugin itself.
 NATIVE = {
     "CODEX.md", ".codex-plugin/plugin.json", "scripts/pstack_codex.py",
     "skills/poteto-mode/worker.md", "skills/poteto-mode/scripts/worktree-audit.sh",
     "skills/poteto-mode/scripts/watch-pr/watch-pr", "skills/poteto-mode/scripts/watch-pr/start.ts",
-    "skills/no-comments/references/comment-sicko.md",
+    "skills/no-comments/references/comment-sicko.md", "skills/show-me-your-work/scripts/log.sh",
 }
 NATIVE_BOOKS = """autonomous-run autopilot-full autopilot-stack babysit
 opening-a-pr pause-safely session-pickup shipping worktree-cleanup""".split()
@@ -30,7 +31,7 @@ NATIVE.update({"RUNS.md", "examples/inspect.json", "examples/edit.json", "exampl
 DESCRIPTIONS = {
     "setup-pstack": "Review Codex model, effort, workflow and verification preferences for this task.",
     "poteto-mode": "Route a task to the relevant pstack principles and playbook for design, implementation, testing or review.",
-    "poteto-help": "Explain pstack for Codex, choose a workflow and suggest an example prompt.",
+    "poteto-help": "Explain pstack for Codex, locate installed tools, choose a workflow and suggest an example prompt.",
     "make-bot-ui": "Build a local webhook UI with a server-side secret and optional private network access.",
     "no-comments": "Audit comments and suppressions, then apply only requested, evidence-backed changes.",
     "swarm": "Partition a task or compare attempts and consolidate coverage. Sequential by default.",
@@ -55,14 +56,14 @@ def workflow(name, body):
 
 1. Report the effective project rules, sandbox, approval mode, available verification harness and whether the current session exposes delegation tools. Mark unknowns. Never inspect credentials.
 2. Ask only for unresolved preferences. Offer session defaults, or a supported model and effort the user names. A small budget means fewer comparisons, a larger budget allows more evidence. Neither grants agent use.
-3. Show a table for implementation, verification, reviewers, writing and experiments. Default to the session model for each. Check requested alternatives against the current tool schema or model list. Stop on an unsupported override and report the conflict.
+3. Show a table for implementation, verification, reviewers, writing and experiments. Default to inheritance for each. Respect role and host defaults. Never assume a model name from past sessions. Check requested alternatives against the current tool schema or model list. Stop on an unsupported override and report the conflict.
 4. Use the agreed preferences for this conversation. If the user explicitly wants persistent project guidance, preview a small named section in AGENTS.md, preserve existing rules and update only that section on approval. Never change account settings or the host's agents.enabled flag.
 5. For a specific request to configure project roles or diagnose a managed run, follow [RUNS.md](../../RUNS.md). Only activate roles on explicit request. Preserve existing agent files and project trust settings. Explain that new sessions must actually list the roles.
 6. If the project lacks live or formal checks, offer `$pstack:create-verification-skill` or `$pstack:create-formal-verification-skill` and wait for a request."""
     if name == "poteto-help":
         return """# Help
 
-Answer without starting the workflow. Read the relevant sibling skill and give one copyable prompt, the expected evidence and the relevant file path. Use [recipes](references/recipes.md) or [prompting](references/prompting.md) for examples.
+Answer without starting the workflow. Show a literal `$pstack:how trace the login request without edits` example for navigation or use the requested skill instead. For terminal examples put the entire prompt in single quotes to avoid shell expansion. Read the relevant sibling skill and give one copyable prompt, the expected evidence and the relevant file path. Use [recipes](references/recipes.md) or [prompting](references/prompting.md) for examples.
 
 - Setup and routing → `$pstack:setup-pstack`, `$pstack:poteto-mode` and its playbooks.
 - Understand → how, why, teach, recall, ketchup. Refine a request with sharpen or reframe.
@@ -169,6 +170,8 @@ EDITS = {
         ("5. Cite the measurement", "5. Cite the measurement and its uncertainty in the report."),
     ],
     "hillclimb": [
+        ("3. Open the decision log", "3. Follow **show-me-your-work** for the six-column decision log. Include the hypothesis, baseline, result, uncertainty, regression checks and verdict in each row. Keep it in chat for read-only runs."),
+        ("   - Accept only", "   - Keep a change only if the metric moves beyond noise and the regression checks pass. Undo only your isolated attempt and preserve concurrent edits."),
         ("   - Hand the change", "   - Test one scoped change in isolation. Inspect the diff before measuring."),
         ("   - One commit per", "   - Log each attempt and verdict. Commit only on request, staging only the accepted files."),
         ("   Each iteration ends", "   Verify every iteration. Respect the agreed budget and stopping condition."),
@@ -194,10 +197,29 @@ EDITS = {
     "statechart": [
         ("The first TLA+ run", "Use TLA2TOOLS and JAVA or existing mise tools. Automatic provisioning is off. Only with explicit install approval set PSTACK_ALLOW_INSTALL=1 for one invocation. Inspect model inputs, view code and Lake scripts before running. Use a fresh allowed output directory. `--tactics` applies only to Lean."),
     ],
+    "recipes": [
+        ("- Bug in an app:", "- Bug in an app. `$pstack:poteto-mode reproduce the failure on the agreed base using the available project verification skill. Report gaps before editing.`"),
+        ("- `/poteto-mode im going", "- `$pstack:poteto-mode investigate <goal> in this checkout for up to three local checks. Stop on success or a blocker. Return evidence in chat. No commits.`"),
+        ("- `/show-me-your-work catch", "- `$pstack:show-me-your-work summarize the supplied decisions.tsv and cite open items. Read only.`"),
+        ("- `/recall my work", "- `$pstack:recall reconstruct <topic> from this supplied handoff and authorized project history.`"),
+        ("- `/poteto-mode full autopilot", "- `$pstack:poteto-mode plan this queue in order. List dependencies, checks and a stopping point. No execution.`"),
+    ],
     "prompting": [
+        ("- In a fresh chat", "- In a fresh chat supply a scoped handoff to `$pstack:recall`. It has no automatic access to previous conversations."),
+        ("- Start with \"new task\"", "- Repeat the explicit `$pstack:poteto-mode` invocation when you want the workflow again. State what scope still applies."),
+        ("- A principle name works", "- Invoke a principle explicitly, for example `$pstack:principle-prove-it-works show the observed result`."),
+        ("- Write done as checks", "- Give one repeatable check, a stop condition and a maximum number of attempts."),
+        ("- Pre-answer what", "- Name the exact actions you authorize and any actions that must wait for review."),
         ('- Say "im going', "- State the time or iteration budget, allowed writes and stop conditions."),
     ],
+    "correct": [
+        ("Last, keep a table", "Return a rule-to-check table in chat. Only with approval update the applicable AGENTS.md section. Preserve local instructions."),
+    ],
+    "no-prose": [
+        ("## 2. Enforce first", "## 2. Enforce first and delete dead prose\n\nFor a read-only audit, propose changes in chat and stop before edits. Without approved independent trials report insufficient evidence and keep disputed prose."),
+    ],
     "maintain-verification-skill": [
+        ("Keep concise run notes", "Keep concise run notes in chat or in an approved scratch directory. Never commit them by default."),
         ("2. **Source wave.", "2. **Source wave.** Review each feature sequentially and read-only. Record source entry points, user behavior, cited drift and a live recipe. Only the main session drives the app."),
         ("6. **Ship or stop.", "6. **Report.** Reread changes, report coverage and prepare at most one PR, only on explicit request."),
     ],
@@ -230,6 +252,33 @@ def normalize(key, text, names):
     text = re.sub(r"Run \*\*Opening a PR\*\*.*", "Only if requested, follow **Opening a PR**.", text)
     text = re.sub(r"via the (matching |relevant )?control skill( \(Non-negotiables\))?", "with an available authorized harness", text)
     changes = {
+        "an `interrogate` fan-out": "a sequential `$pstack:interrogate` review",
+        "each later change, and other sources": "each relevant later change, and other approved sources",
+        "default `main`": "confirmed from the requested target or local tracking refs",
+        "Keep repros in your own worktree.": "Use only authorized isolated repros. If unavailable, report the verification gap.",
+        "the output it printed": "the redacted output",
+        "Verify each finding per arena Phase F by rerunning its command.": "Read [arena Phase F](../arena/SKILL.md) and reproduce each finding with a checked, authorized command.",
+        "The coordinator owns all driving": "The main session performs the live checks",
+        "Every feature file has a returned summary.": "Record the source findings for each feature file.",
+        "copy the skill folder there and edit the copy.": "use a unique .agents/skills/<name>/SKILL.md under the approved project (or ~/.agents/skills/ for requested personal scope). Preserve user files. Rebuild any plugin-relative links as explicit namespaced references and verify the resulting standalone skill.",
+        "A skill that should have fired gets its description tuned.": "For discovery problems check the actual explicit name and policy. Preserve explicit invocation.",
+        "skills that should have fired": "missed explicit skill requests",
+        "fix that first (or report it precisely)": "report the blocker unless fixing it is in scope",
+        "port owned by us, auth valid": "owned port, synthetic test access ready without reading credentials",
+        "`playbooks/perf-issue.md`": "[Perf issue](perf-issue.md)",
+        "`playbooks/hillclimb.md`": "[Hillclimb](hillclimb.md)",
+        "`playbooks/prototype.md`": "[Prototype](prototype.md)",
+        "`/loop` per component until the diff is zero.": "Retry within the agreed limit. Report any remaining pixel difference.",
+        "the core count with `nproc`": "the logical CPU count with `getconf _NPROCESSORS_ONLN` or `sysctl -n hw.logicalcpu` on macOS",
+        "If you cannot stop it, interleave": "Leave other processes alone and interleave",
+        "a skill your subagents follow": "a reusable project skill",
+        "Applying this produces a file. No script, codemod, generator, or delegate skill in the diff means you didn't apply it.": "For read-only requests give a runnable recipe in chat. Write a script only within approved scope.",
+        "Reversible work proceeds": "Authorized reversible work proceeds",
+        "Proceed, present the result, let the human course-correct.": "Proceed inside scope, preserve existing work and report the result.",
+        "`decision.tsv`": "`decisions.tsv`",
+        "`architect`": "`$pstack:architect`",
+        "`interrogate`": "`$pstack:interrogate`",
+        "plain-English": "plain-language",
         "before spawning": "before running the passes",
         "one worker per package": "one pass per package",
         "Pair delegated work with a judge.": "Review results directly against the frozen criteria.",
@@ -251,8 +300,6 @@ def normalize(key, text, names):
         " and `CLAUDE.md`": "",
         ".cursor/skills": ".agents/skills",
         "`/visualize`": "an available local visualization tool",
-        " /verify-<app>": " $verify-<app>",
-        "/loop": "a bounded local loop",
         "todolist": "plan",
         "Run them in parallel": "Run them in sequence",
         "Route bulk to subagents": "Reduce bulk locally",
@@ -288,10 +335,10 @@ def convert(path, text, names):
         if description.startswith('"'):
             description = json.loads(description)
         description = normalize("", description, names).strip()
-        body = normalize(name, workflow(name, body), names)
-        return f"---\nname: {name}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n\n{RULE}\n\n{body}"
+        body = guidance.adapt(path, normalize(name, workflow(name, body), names), names)
+        return f"---\nname: {name}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n\nInvoke explicitly with `$pstack:{name}`.\n\n{RULE}\n\n{body}"
     if path.suffix == ".md":
-        return normalize(path.stem, text, names)
+        return guidance.adapt(path, normalize(path.stem, text, names), names)
     if path.name == "run.ts" and name == "statechart":
         if path.parent.name == "lean":
             return text.replace("if (where.status !== 0 && !where.error)", 'if (where.status !== 0 && !where.error && process.env.PSTACK_ALLOW_INSTALL === "1")')
@@ -331,7 +378,7 @@ def build(output, check=False, records=None):
         if not source.is_file():
             raise ValueError(f"Missing native file: {native}")
         if output != DEST or check:
-            emit(Path(native), source.read_bytes(), source.name in ("watch-pr", "worktree-audit.sh"))
+            emit(Path(native), source.read_bytes(), source.name in ("watch-pr", "worktree-audit.sh", "log.sh"))
         else:
             expected.add(Path(native))
     for path in files:

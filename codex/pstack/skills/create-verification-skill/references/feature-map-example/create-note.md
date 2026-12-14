@@ -1,3 +1,5 @@
+> Illustrative Notes fixture only. This plugin does not ship Notes or control-notes. Discover the real project commands and verify them in approved scratch space.
+
 # Create a note
 
 Create note lets a user save a titled note from the browser or CLI, cancel an unfinished draft, and confirm the saved note from a second user-facing view.
@@ -13,7 +15,7 @@ Create note lets a user save a titled note from the browser or CLI, cancel an un
 
 - Choose the `New note` button in the browser toolbar.
 - Press `n` in the browser while focus is outside an editable field.
-- Run `notes create --title <title> --body <body>` in a terminal.
+- Run `notes create --title "$title" --body "$body"` in a terminal.
 
 ## Driving it with control-notes
 

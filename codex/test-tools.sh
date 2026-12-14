@@ -6,6 +6,8 @@ root=$PWD
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export HOME="$(cd "$scratch" && pwd -P)"
+export CODEX_HOME="$HOME/codex"
+mkdir -m 700 "$CODEX_HOME"
 export TMPDIR="$HOME" XDG_CACHE_HOME="$HOME/cache" npm_config_ignore_scripts=true
 export BUN_INSTALL_CACHE_DIR="$HOME/bun-cache" npm_config_cache="$HOME/npm-cache"
 
@@ -28,9 +30,29 @@ for name in ("cli.test.ts", "github.test.ts"):
 bun install --ignore-scripts --frozen-lockfile
 bun test watch-pr
 bun run tsc --project watch-pr/tsconfig.json --noEmit --strict
-./watch-pr/watch-pr --help >/dev/null
+help=$(./watch-pr/watch-pr --help)
+for flag in --owner --repo --pr --status-only --timeout --interval; do
+  grep -Fq -- "$flag" <<<"$help"
+done
 
 cd "$HOME/statechart/scripts"
 cp -R "$root/../pstack/skills/statechart/scripts/test" .
 npm install --ignore-scripts --no-audit --no-fund
 node --disable-warning=ExperimentalWarning --test test/*.test.ts
+
+# Exercise the actual documented wrapper and arguments outside the skill tree.
+if [[ -n "${TLA2TOOLS:-}" && -n "${LEAN_SYSROOT:-}" ]]; then
+  mkdir "$HOME/검증 프로젝트"
+  cd "$HOME/검증 프로젝트"
+  skill_dir="$HOME/도구 복사본"
+  cp -R "$root/pstack/skills/statechart" "$skill_dir"
+  cp "$root"/../pstack/skills/statechart/scripts/test/corpus/Login/Login.{cfg,tla} .
+  "$skill_dir/scripts/statechart" Login.tla --config Login.cfg --out "로그인 예시" >/dev/null
+  grep -Fq "9 states and 18 steps" "로그인 예시/report.md"
+  test -s "로그인 예시/chart.mmd"
+  printf 'theorem demo : True := by trivial\n' > Demo.lean
+  "$skill_dir/scripts/statechart" Demo.lean demo --out "증명 예시" >/dev/null
+  grep -Fq 'Clean.' "증명 예시/report.md"
+  test -s "증명 예시/proof.mmd"
+  echo 'TLC and Lean wrapper examples passed from a separate Korean project path'
+fi

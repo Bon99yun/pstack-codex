@@ -10,10 +10,10 @@ import signal
 import subprocess
 import time
 
-from pstack_contract import (PLUGIN, Refusal, atomic, digest, encode, identifier, mkdir, private,
+from pstack_contract import (PLUGIN, ROLES, Refusal, atomic, digest, encode, identifier, mkdir, private,
                              read_json, require, result_from, role_file, task_route)
 from pstack_git import check_scopes, collect, create_tree, identity
-from pstack_protocol import supported
+from pstack_protocol import native_tools, supported
 from pstack_flow import context, explain, share
 from pstack_integration import assemble, checked_patch, new_bundle, run_test, verify, writers
 from pstack_usage import observe, totals, usage_report
@@ -222,6 +222,10 @@ class Run:
         self.exe = info["executable"]
         config, self.parent, models = await asyncio.wait_for(inspect_host(self.exe, self.root, self.lock), 25)
         check_policy(config, self.parent, self.plan)
+        native = await asyncio.to_thread(native_tools, self.exe, self.root, ROLES)
+        require(native["available"], "no compatible native delegation tools, work directly in sequence")
+        require(native["child_cap"] is not None and self.plan["max_parallel"] <= native["child_cap"],
+                "host concurrency slots insufficient or unknown, check doctor")
         for route in self.plan["routes"].values():
             validate_route(route, self.parent, models)
         for row in self.state["tasks"].values():

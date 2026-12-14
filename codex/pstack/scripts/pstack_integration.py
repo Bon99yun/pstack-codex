@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+from pstack_agents import verified_installation
 from pstack_contract import digest, encode, private, require
 from pstack_git import (check_scopes, check_tree, collect, create_tree, dirty, git, identity,
                         safe_path, saved_patch, snapshot, transfer)
@@ -74,7 +75,25 @@ def assemble(root, folder, state, bundle):
     bundle.update(digest=fingerprint(state, bundle), status="ready", worktree=str(tree))
 
 
-def publish(action, target, approval, root, folder, state, save):
+def destination(root, allowed, with_agents):
+    # Inspect the entire checkout including ignored files and index flags. Permit
+    # only untracked files of the exact installation explicitly selected by the user.
+    changes = dirty(root).split(b"\0")
+    owned = verified_installation(root) if with_agents else set()
+    for record in changes:
+        if not record:
+            continue
+        status, name = record[:3], record[3:].decode()
+        if status in (b"?? ", b"!! ") and name in owned:
+            owned.remove(name)
+            continue
+        require(status in (b" M ", b" D ", b"?? ") and name in allowed,
+                "integrated apply requires a clean base checkout. For an unchanged local "
+                "role installation only, review agents status and use --with-project-agents")
+    require(not owned, "all project agent files must be local and untracked")
+
+
+def publish(action, target, approval, root, folder, state, save, with_agents=False):
     """Only the current verified aggregate may be copied. Clean up each owner explicitly."""
     bundle = state.get("bundle", {})
     row = next((b for b in [bundle, *state["history"]] if b.get("id") == target), None)
@@ -100,9 +119,9 @@ def publish(action, target, approval, root, folder, state, save):
             patch = checked_patch(root, folder, state, row)
             git(tree_path(folder, row), "apply", "--reverse", "-", data=patch)
 
-    def recheck():
+    def recheck(applied=False):
         verify(root, folder, state)
-        require(not dirty(root), "integrated apply requires a clean base checkout")
+        destination(root, set(row["changes"]) if applied else set(), with_agents)
 
     if action == "apply":
         recheck()

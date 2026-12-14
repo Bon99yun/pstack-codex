@@ -293,6 +293,48 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
                                               "--confirm", code=2))
         self.assertEqual((self.root / "left.txt").read_text(), "original\n")
 
+    def test_local_project_roles_do_not_mask_other_changes(self):
+        self.pipeline("check-both")
+        self.call("agents", "install")
+        folder = self.root / ".codex/agents"
+        baseline = {f: f.read_bytes() for f in folder.iterdir()}
+        nested = self.root / "하위 폴더"
+        nested.mkdir()
+        self.assertEqual(self.call("agents", "status", cwd=nested)["directory"], str(folder))
+        self.assertIn("project root", self.call("agents", "remove", cwd=nested, code=2))
+        self.assertEqual(self.call("check", self.plan, cwd=nested)["git_root"], str(self.root))
+        self.assertEqual(self.call("doctor", cwd=nested)["git_root"], str(self.root))
+        bundle = self.execute("--allow-write")["bundle"]
+        args = ["apply", "test", "bundle-0", "--digest", bundle["digest"], "--confirm"]
+        self.assertIn("clean base", self.call(*args, code=2))
+        args.append("--with-project-agents")
+        extra = folder / "my role.toml"
+        extra.write_text("mine")
+        self.assertIn("clean base", self.call(*args, code=2))
+        (self.root / ".git/info/exclude").write_text("my role.toml\n")
+        self.assertIn("clean base", self.call(*args, code=2))
+        self.assertEqual(extra.read_text(), "mine")
+        extra.unlink()
+        role = folder / "pstack-explorer.toml"
+        role.write_bytes(b"# local edits")
+        self.assertIn("modified", self.call(*args, code=2))
+        record = folder / ".pstack-agents.json"
+        import hashlib
+        data = json.loads(baseline[record])
+        data["files"][role.name] = hashlib.sha256(role.read_bytes()).hexdigest()
+        record.write_text(json.dumps(data))
+        self.assertIn("unchanged current", self.call(*args, code=2))
+        role.write_bytes(baseline[role])
+        record.write_bytes(baseline[record])
+        self.git("add", "--", str(role))
+        self.assertIn("clean base", self.call(*args, code=2))
+        self.git("restore", "--staged", "--", str(role))
+        self.assertEqual((self.root / "left.txt").read_text(), "original\n")
+        self.call(*args)
+        self.assertEqual((self.root / "left.txt").read_text(), "edited left\n")
+        self.assertEqual(baseline, {f: f.read_bytes() for f in folder.iterdir()})
+        self.call("agents", "remove")
+
     def test_unknown_cost_route_and_parallel_budget(self):
         self.define(task("a"), prices={"other": {"input": 1, "cached": 1, "output": 1}},
                     budget={"usd_micros": 10})
@@ -377,11 +419,21 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
         self.define(task("a", "write", "x"), max_parallel=2)
         self.assertIn("--allow-write", self.execute(code=2))
         self.assertIn("nested", self.execute("--allow-write", env=dict(self.env, PSTACK_WORKER_DEPTH="1"), code=2))
-        for mode in ("disabled", "cap", "negative-depth", "readonly", "extra-roots", "old"):
+        for mode in ("disabled", "cap", "negative-depth", "readonly", "extra-roots", "old",
+                     "missing-tools", "few-slots", "unknown-slots"):
             with self.subTest(mode=mode):
                 self.execute("--allow-write", code=2, env=dict(self.env, FAKE_MODE=mode))
         self.assertFalse(self.events("start"))
         self.assertFalse(self.folder.exists())
+
+    def test_native_defaults_and_worker_permission_drift(self):
+        info = self.call("doctor", env=dict(self.env, FAKE_MODE="subagent-default"))
+        self.assertEqual(info["role_defaults"], {"model": "other", "reasoningEffort": "high"})
+        for mode in ("extra-runtime", "reviewer"):
+            self.plan.write_text(json.dumps(dict(id=mode.replace("-", "_"), tasks=[task("read")])))
+            result = self.execute(env=dict(self.env, FAKE_MODE=mode), code=1)
+            self.assertEqual(result["counts"], {"failed": 1})
+        self.assertFalse(self.events("start"))
 
     def test_nested_tools_fail_closed(self):
         self.define(task("a"))
@@ -878,6 +930,8 @@ os.execv(git, [git, *sys.argv[1:]])
             self.assertNotEqual(r.returncode, 0)
             self.assertFalse(r.stdout)
         self.assertTrue(self.call("doctor")["close_agent"])
+        self.assertEqual(self.call("doctor")["parallel_limit"], 3)
+        self.assertIn("invalid choice", self.call("doctro", code=2))
         env = dict(self.env, FAKE_MODE="old-close")
         self.assertFalse(self.call("doctor", env=env, code=1)["close_agent"])
         self.assertIn("lifecycle", self.call("--exec", "do not run", env=env, code=2))

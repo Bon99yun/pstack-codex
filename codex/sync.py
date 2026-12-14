@@ -123,10 +123,7 @@ def candidate(out, old_lock, lock, base):
         for path in sorted(local.keys() | baseline.keys()):
             if local.get(path) != baseline.get(path):
                 conflicts.append(f"untracked Codex override: {path}")
-        for path, (text, _) in generated.items():
-            if path.endswith(".md") and re.search(
-                    r"(?i)\bclaude\b|\bcursor\b|run_in_background|subagent_type|AskUserQuestion|\x60Task\x60", text):
-                conflicts.append(f"review host instructions: {path}")
+        conflicts.extend(verify.distribution_issues(dest))
         cases = {name: steps for name, _, *steps in verify.CASES}
         for path, (text, _) in generated.items():
             if not path.endswith("/SKILL.md"):
@@ -140,7 +137,7 @@ def candidate(out, old_lock, lock, base):
         port.build(dest, check=True, records=merged)
         report["candidate_sha256"] = sources.checksum(generated)
         report["skills"] = sum(p.endswith("/SKILL.md") for p in generated)
-    except (ValueError, KeyError, IndexError, TypeError) as exc:
+    except (ValueError, KeyError, IndexError, TypeError, OSError) as exc:
         conflicts.append(f"converter needs review: {str(exc)[:240]}")
     report["status"] = ("conflict" if conflicts else "changed" if report["review"] or
                         any(x["tree_changed"] or x["files"] for x in report["sources"].values()) else "unchanged")

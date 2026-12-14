@@ -1,3 +1,5 @@
+> Illustrative Notes fixture only. This plugin does not ship Notes or control-notes. Discover the real project commands and verify them in approved scratch space.
+
 # Search notes
 
 Search lets a user find notes by title or body text, inspect a matching note, and distinguish no matches from an unavailable search.
@@ -15,7 +17,7 @@ Search lets a user find notes by title or body text, inspect a matching note, an
 
 - Choose the `Search` button in the browser toolbar.
 - Press `/` in the browser while focus is outside an editable field.
-- Run `notes search <query>` in a terminal.
+- Run `notes search "$query"` in a terminal.
 
 ## Driving it with control-notes
 

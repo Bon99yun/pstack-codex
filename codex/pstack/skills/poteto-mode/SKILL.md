@@ -3,7 +3,11 @@ name: poteto-mode
 description: "Route a task to the relevant pstack principles and playbook for design, implementation, testing or review."
 ---
 
-Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization. Resolve sibling skills as `../<name>/SKILL.md` from this file.
+Invoke explicitly with `$pstack:poteto-mode`.
+
+Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
+
+Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
 
 # Poteto mode
 
@@ -19,46 +23,46 @@ State the goal and smallest useful check. Read [CODEX.md](../../CODEX.md) before
 
 ## Principles
 
-Read the leaf skill in full for any principle you apply. Each entry names when it applies. Each leaf is the **principle-<title>** skill, with the title in kebab case, hyphens kept and other punctuation dropped, unless the entry gives its name.
+Read the leaf skill in full for any principle you apply. Each entry names when it applies. Follow the link to the exact skill.
 
 **Core**
 
-- **Laziness Protocol.** Refactoring, sizing a diff, or tempted to add abstractions, layers, or signal threading. Bias to deletion and the smallest change that solves the problem.
-- **Foundational Thinking.** Before writing logic: core types and data structures, scaffold-vs-feature sequencing, what concurrent actors share.
-- **Redesign from First Principles.** Integrating a new requirement into an existing design. Redesign as if it had been foundational from day one.
-- **Attack the Premise.** Two or more fixes that share one premise have failed the same gate. Write the premise down and test it directly before you write another fix that assumes it.
-- **Subtract Before You Add.** Sequencing an addition, refactor, or rewrite. Remove dead weight first, then build on the simpler base.
-- **Minimize Reader Load.** Reviewing or shaping code that's hard to trace. Count layers and hidden state, collapse one-caller wrappers, shrink mutable scope.
-- **Outcome-Oriented Execution.** Planned rewrites and migrations with explicit phase boundaries. Converge on the target architecture, don't preserve throwaway compatibility states.
-- **Experience First.** Product, UX, or feature-scope tradeoffs. Choose user delight over implementation convenience.
-- **Exhaust the Design Space.** A novel interaction or architectural decision with no precedent. Build 2-3 competing prototypes and compare before committing.
-- **Build the Lever.** Any non-trivial work. Build the tool that does or proves it (codemod, script, generator), not by hand. The tool is the artifact a reviewer reruns.
+- [**Laziness Protocol.**](../principle-laziness-protocol/SKILL.md) Refactoring, sizing a diff, or tempted to add abstractions, layers, or signal threading. Bias to deletion and the smallest change that solves the problem.
+- [**Foundational Thinking.**](../principle-foundational-thinking/SKILL.md) Before writing logic: core types and data structures, scaffold-vs-feature sequencing, what concurrent actors share.
+- [**Redesign from First Principles.**](../principle-redesign-from-first-principles/SKILL.md) Integrating a new requirement into an existing design. Redesign as if it had been foundational from day one.
+- [**Attack the Premise.**](../principle-attack-the-premise/SKILL.md) Two or more fixes that share one premise have failed the same gate. Write the premise down and test it directly before you write another fix that assumes it.
+- [**Subtract Before You Add.**](../principle-subtract-before-you-add/SKILL.md) Sequencing an addition, refactor, or rewrite. Remove dead weight first, then build on the simpler base.
+- [**Minimize Reader Load.**](../principle-minimize-reader-load/SKILL.md) Reviewing or shaping code that's hard to trace. Count layers and hidden state, collapse one-caller wrappers, shrink mutable scope.
+- [**Outcome-Oriented Execution.**](../principle-outcome-oriented-execution/SKILL.md) Planned rewrites and migrations with explicit phase boundaries. Converge on the target architecture, don't preserve throwaway compatibility states.
+- [**Experience First.**](../principle-experience-first/SKILL.md) Product, UX, or feature-scope tradeoffs. Choose user delight over implementation convenience.
+- [**Exhaust the Design Space.**](../principle-exhaust-the-design-space/SKILL.md) A novel interaction or architectural decision with no precedent. Build 2-3 competing prototypes and compare before committing.
+- [**Build the Lever.**](../principle-build-the-lever/SKILL.md) Any non-trivial work. Build the tool that does or proves it (codemod, script, generator), not by hand. The tool is the artifact a reviewer reruns.
 
 **Architecture**
 
-- **Model the Domain.** Writing stateful logic, or code that branches a lot or repeats a shape assumption across files. Encode the domain in a structure (state machine, typed model, table or registry, reducer, boundary, the right collection) instead of scattered conditionals.
-- **Boundary Discipline.** Wiring validation, error handling, or framework adapters. Guards at system boundaries, trust internal types, keep business logic pure.
-- **Type System Discipline.** Designing types or a signature in any typed language. Make illegal states unrepresentable, brand primitives, parse external data at boundaries.
-- **Make Operations Idempotent.** Designing commands, lifecycle steps, or loops that run amid crashes and retries. Converge to the same end state.
-- **Migrate Callers Then Delete Legacy APIs.** Introducing a new internal API while old callers exist. Migrate and delete in one wave.
-- **Separate Before Serializing Shared State.** Concurrent actors might write the same file, branch, key, or object. Eliminate the sharing first.
+- [**Model the Domain.**](../principle-model-the-domain/SKILL.md) Writing stateful logic, or code that branches a lot or repeats a shape assumption across files. Encode the domain in a structure (state machine, typed model, table or registry, reducer, boundary, the right collection) instead of scattered conditionals.
+- [**Boundary Discipline.**](../principle-boundary-discipline/SKILL.md) Wiring validation, error handling, or framework adapters. Guards at system boundaries, trust internal types, keep business logic pure.
+- [**Type System Discipline.**](../principle-type-system-discipline/SKILL.md) Designing types or a signature in any typed language. Make illegal states unrepresentable, brand primitives, parse external data at boundaries.
+- [**Make Operations Idempotent.**](../principle-make-operations-idempotent/SKILL.md) Designing commands, lifecycle steps, or loops that run amid crashes and retries. Converge to the same end state.
+- [**Migrate Callers Then Delete Legacy APIs.**](../principle-migrate-callers-then-delete-legacy-apis/SKILL.md) Introducing a new internal API while old callers exist. Migrate and delete in one wave.
+- [**Separate Before Serializing Shared State.**](../principle-separate-before-serializing-shared-state/SKILL.md) Concurrent actors might write the same file, branch, key, or object. Eliminate the sharing first.
 
 **Verification**
 
-- **Prove It Works.** After a task, before declaring done. Verify against the real artifact, not a proxy or "it compiles".
-- **Fix Root Causes.** Debugging. Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate.
-- **Sequence Work into Verifiable Units** (**principle-sequence-verifiable-units**). Multi-step work (sweeps, migrations, runs of similar edits) and how you stack commits and PRs. Break work into small units that each end in a check, verify each before the next, and order delivery so the sequence proves itself.
-- **Test Behavior, Not Implementation.** Writing, changing, or keeping a test. Assert what the code's users can observe, so the test fails when that behavior breaks and keeps passing when only the internals change.
-- **Explain the Number.** Apply before you measure, and before you trust, report, or act on a number you measured (a speedup, a regression, a throughput, a latency, or an eval result). Find what limits it, and rule out that it measured something other than the work you think.
+- [**Prove It Works.**](../principle-prove-it-works/SKILL.md) After a task, before declaring done. Verify against the real artifact, not a proxy or "it compiles".
+- [**Fix Root Causes.**](../principle-fix-root-causes/SKILL.md) Debugging. Trace each symptom back to the first place the system went wrong and fix it there. A guard is a fix only when the state it handles is legitimate.
+- [**Sequence Verifiable Units.**](../principle-sequence-verifiable-units/SKILL.md) Multi-step work (sweeps, migrations, runs of similar edits) and how you stack commits and PRs. Break work into small units that each end in a check, verify each before the next, and order delivery so the sequence proves itself.
+- [**Test Behavior, Not Implementation.**](../principle-test-behavior-not-implementation/SKILL.md) Writing, changing, or keeping a test. Assert what the code's users can observe, so the test fails when that behavior breaks and keeps passing when only the internals change.
+- [**Explain the Number.**](../principle-explain-the-number/SKILL.md) Apply before you measure, and before you trust, report, or act on a number you measured (a speedup, a regression, a throughput, a latency, or an eval result). Find what limits it, and rule out that it measured something other than the work you think.
 
 **Delegation**
 
-- **Guard the Context Window.** Context fills up: large outputs, long files, repeated reads, fan-out planning. Filter bulk locally, keep summaries in the main thread.
-- **Never Block on the Human.** Tempted to ask "should I do X?" on reversible work. Proceed, present the result, let the human course-correct.
+- [**Guard the Context Window.**](../principle-guard-the-context-window/SKILL.md) Context fills up: large outputs, long files, repeated reads, fan-out planning. Filter bulk locally, keep summaries in the main thread.
+- [**Never Block on the Human.**](../principle-never-block-on-the-human/SKILL.md) Tempted to ask "should I do X?" on reversible work. Proceed inside scope, preserve existing work and report the result.
 
 **Meta**
 
-- **Encode Lessons in Structure.** You catch yourself writing the same instruction a second time. Encode it as a lint, metadata flag, runtime check, or script instead of more text.
+- [**Encode Lessons in Structure.**](../principle-encode-lessons-in-structure/SKILL.md) You catch yourself writing the same instruction a second time. Encode it as a lint, metadata flag, runtime check, or script instead of more text.
 
 ## Autonomy
 
@@ -70,6 +74,27 @@ Write short declarative sentences with no long dash and no colon as a connector.
 
 ## Playbooks
 
-Match the task to a playbook and open its steps at `playbooks/<title>.md`, with the title in kebab case. Track its steps with update_plan if available, otherwise a checklist. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
+Match the task to a playbook and follow its link below. Track its steps with update_plan if available, otherwise a checklist. Large, cross-cutting, or unattended work, or a task no playbook fits, routes to the **figure-it-out** skill.
 
-Investigation, Bug fix, Perf issue, Hillclimb, Runtime forensics, Trace forensics, Feature, Refactoring, Prototype, Visual parity, Authoring a skill, Eval, Babysit, Shipping, Autonomous run, Autopilot-full, Autopilot-stack, Session pickup, Pause safely, Multi-phase plan, Worktree cleanup, Opening a PR.
+- [Investigation](playbooks/investigation.md)
+- [Bug fix](playbooks/bug-fix.md)
+- [Perf issue](playbooks/perf-issue.md)
+- [Hillclimb](playbooks/hillclimb.md)
+- [Runtime forensics](playbooks/runtime-forensics.md)
+- [Trace forensics](playbooks/trace-forensics.md)
+- [Feature](playbooks/feature.md)
+- [Refactoring](playbooks/refactoring.md)
+- [Prototype](playbooks/prototype.md)
+- [Visual parity](playbooks/visual-parity.md)
+- [Authoring a skill](playbooks/authoring-a-skill.md)
+- [Eval](playbooks/eval.md)
+- [Babysit](playbooks/babysit.md)
+- [Shipping](playbooks/shipping.md)
+- [Autonomous run](playbooks/autonomous-run.md)
+- [Autopilot-full](playbooks/autopilot-full.md)
+- [Autopilot-stack](playbooks/autopilot-stack.md)
+- [Session pickup](playbooks/session-pickup.md)
+- [Pause safely](playbooks/pause-safely.md)
+- [Multi-phase plan](playbooks/multi-phase-plan.md)
+- [Worktree cleanup](playbooks/worktree-cleanup.md)
+- [Opening a PR](playbooks/opening-a-pr.md)

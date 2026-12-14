@@ -8,13 +8,25 @@ Use the live tool schema. If the user explicitly requested a specific role and i
 
 Apply the collection, interruption and release checks in [CODEX.md](CODEX.md). A host session has its own limits. The queue, checkpoints and worktrees below control only the separately selected CLI workflow.
 
+## Diagnostics and local roles
+
+With the directory of the loaded `SKILL.md` as `skill_dir`, resolve `launcher="$skill_dir/../../scripts/pstack_codex.py"`. Use an existing Python environment with the declared dependencies. If it is missing, ask before installing any. In the intended project:
+
+```sh
+python3 "$launcher" --help
+python3 "$launcher" doctor
+python3 "$launcher" agents status
+```
+
+`project_agents` lists owned files. `native.roles` reports what a fresh CLI exposes here. They may differ in untrusted projects or when agents are disabled. `close_agent` indicates bridge support, `native.native_close` indicates a native tool. Check the actual session separately. Never set trust automatically. A project role may override the default model or effort, so verify requested options with the live model list. For explicit activation, update or removal, use `agents install`, `agents update` or `agents remove` at the confirmed Git root. Open a fresh session and check `agent_type`. Leave roles uninstalled for managed-only use.
+
 ## Explicit managed CLI workflow
 
 Use only for a user-requested managed run from the project root, with an approved plan, local state storage and CLI model use. Never invoke it as an automatic fallback, from a worker, or alongside separate agents for the same task. A CLI root cannot inherit ad hoc changes to an existing chat. Verify that the CLI project settings match the authorized scope. Respect any stronger restrictions from the current session.
 
 Resolve [the launcher](scripts/pstack_codex.py) from this installed directory. Use `uv run --no-project --script "$launcher"` before each command below only if the dependencies are already available or installing them was approved. Use `python3 "$launcher"` in an environment with its declared dependencies. Do not edit the plugin cache.
 
-1. Use `doctor` to inspect capabilities and the available model/effort pairs. For a plan, start from [inspect.json](examples/inspect.json) or [edit.json](examples/edit.json). Choose a new run ID, check HEAD, name each slice and give it evidence criteria. Omit `write_paths` for read-only work. Writers start from committed HEAD and never see local edits through their checkout. Keep shared files with the parent.
+1. Use `doctor` to inspect capabilities and the available model/effort pairs. For a plan, start from [inspect.json](examples/inspect.json) or [edit.json](examples/edit.json). Respect `parallel_limit`. Missing capacity or missing compatible tools block delegation. Choose a new run ID, check HEAD, name each slice and give it evidence criteria. Omit `write_paths` for read-only work. Writers start from committed HEAD and never see local edits through their checkout. Keep shared files with the parent.
 2. Use `check PLAN` from the Git root. For writes it checks path components in the checkout, index and base commit without following symlinks. Give each writer a distinct, literal path. A symlink to a directory is refused even for a single writer. Only after the user requested and permitted delegation use `run PLAN --delegate`. Add `--allow-write` only for expressly approved worktree paths. The plan cannot turn on these switches. Never expand a failed access request or silently change the model.
 3. Inspect `status RUN` for counts, attempts, retained files, [structured results](schemas/result.json) and handoffs. Exit 1 means incomplete coverage. Exit 2 means an invalid or refused operation. On cancellation use `cancel RUN` and verify the run has stopped. A cancellation request alone is insufficient.
 4. After a restart verify the checkout, base, current authorization and identical plan. `resume PLAN --delegate` runs pending tasks only. Repeat the original write authorization if applicable. Only a separate `--retry-interrupted` can spend an unused retry on an explicitly idempotent interrupted read. Reconcile failed or interrupted writes in their saved worktrees. Never repeat a non-idempotent operation on a timeout.
@@ -28,7 +40,7 @@ With `integration`, all writers start from the same commit. Readers downstream o
 
 - A designated test must be a trusted Python unittest module under tests/. Never execute it from a skill, worker or report. Wait for an operator to review the exact base, diff, imports and module. Only a separate `resume PLAN --delegate --allow-write --trust-test DIGEST` authorizes that one revision. The fixed read-only sandbox and a short timeout limit execution. Trusted code can still read data. Keep secrets outside its reach.
 - Only an explicit `--allow-repair` permits the plan's named author to correct the specified review or test failure. Use it on each authorized invocation. Recheck the resulting diff before granting fresh test approval. Never retry an interrupted write or silently reset the limit.
-- Only after all checks pass, use `apply RUN bundle-N --digest DIGEST --confirm` on a clean checkout with explicit permission. With separate approval use `cleanup RUN bundle-N --digest DIGEST --confirm` for each saved bundle, then clean up each author individually. Retain partial, conflicting and uncertain work for manual review.
+- Only after all checks pass, use `apply RUN bundle-N --digest DIGEST --confirm` on a clean checkout with explicit permission. If the only local changes are the verified, unchanged role installation, explicit `--with-project-agents` allows that exact exception. All other dirty files, even ignored ones, still block the operation. With separate approval use `cleanup RUN bundle-N --digest DIGEST --confirm` for each saved bundle, then clean up each author individually. Retain partial, conflicting and uncertain work for manual review.
 - Treat `budget.tokens` and `budget.usd_micros` as admission limits. Already launched turns can exceed them. No new launch after exhaustion or unknown required usage. Prices are explicit per-model micro-USD per million tokens. Estimates are never invoices.
 
 This distribution reuses Lauren Tan's MIT-licensed pstack 0.15.51 and [backnotprop's common skill adaptations](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37). Its managed launcher, roles and stricter explicit invocation policy are maintained separately.

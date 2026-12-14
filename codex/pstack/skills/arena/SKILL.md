@@ -3,11 +3,15 @@ name: arena
 description: "Compare alternative solutions against a rubric, synthesize and verify a result."
 ---
 
-Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization. Resolve sibling skills as `../<name>/SKILL.md` from this file.
+Invoke explicitly with `$pstack:arena`.
+
+Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
+
+Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
 
 # Arena
 
-Open a plan with one entry per phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify) before launching anything.
+Open a plan with one entry per phase (Frame, Run passes, Evaluate, Pick, Graft, Verify) before launching anything.
 
 ## Phase A: Frame
 
@@ -18,13 +22,13 @@ Every candidate gets the same prompt, so the prompt is the contract.
 3. Read [CODEX.md](../../CODEX.md). Choose at least two distinct approaches, label them and keep the inputs fixed. Use the session model unless the user requested a supported override.
 4. Use separate notes or authorized scratch locations. Never overwrite the user's checkout to stage an alternative.
 
-## Phase B: Fan out
+## Phase B: Run passes
 
 Produce alternatives sequentially yourself with the same brief. Record each artifact, rationale and rejected choices. Independent attempts may use agents only if the user explicitly requests agents and the protocol permits it. For a requested managed run use [RUNS.md](../../RUNS.md), distinct task IDs and disjoint write paths. Compare the results and retained patches before choosing.
 
 If a candidate produces no output, proceed with N-1 and note the dropout.
 
-## Phase C: Cross-judge
+## Phase C: Evaluate
 
 Score labeled outputs locally against the rubric. Only use a separate read-only judge if explicitly requested and allowed under the protocol. Record whether independent judging was possible. Never label self-review as blind or cross-model.
 
@@ -47,3 +51,5 @@ Verify the synthesized artifact like any other output, per the **prove-it-works*
 ## Outputs
 
 One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result.
+
+For specifically requested native delegation, check the live `collaboration` schema and [protocol](../../CODEX.md) first. Check capacity with `list_agents`, use `spawn_agent` only for independent permitted slices and record each returned `task_name`. Collect updates with `wait_agent` and reconcile every result. Check `interrupt_agent` and release behavior in the protocol before cancelling. If a requested role, tool or capacity is missing, report it and continue safe work sequentially. Never duplicate a pending writer.

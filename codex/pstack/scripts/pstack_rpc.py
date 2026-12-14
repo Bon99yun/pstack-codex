@@ -123,6 +123,7 @@ class Session:
 
     async def catalog(self):
         models, cursor = {}, None
+        self.default_efforts = {}
         for _ in range(32):
             params = {"includeHidden": False, "limit": 100}
             if cursor:
@@ -130,6 +131,7 @@ class Session:
             result = await self.call("model/list", params)
             for model in result["data"]:
                 if not model.get("hidden"):
+                    self.default_efforts[model["model"]] = model.get("defaultReasoningEffort")
                     models[model["model"]] = [x["reasoningEffort"] for x in model["supportedReasoningEfforts"]]
             cursor = result.get("nextCursor")
             if not cursor:
@@ -204,6 +206,14 @@ async def inspect_host(exe, root, lock=None):
         config = await rpc.config(root)
         models = await rpc.catalog()
         parent = await rpc.start(root, {})
+        # Standalone role files apply after Codex resolves its subagent defaults.
+        defaults = config.get("agents") or {}
+        submodel = defaults.get("default_subagent_model")
+        parent["roleDefaults"] = {
+            "model": submodel or parent["model"],
+            "reasoningEffort": defaults.get("default_subagent_reasoning_effort") or (
+                rpc.default_efforts.get(submodel) if submodel else parent.get("reasoningEffort")),
+        }
     return config, parent, models
 
 
@@ -213,6 +223,8 @@ def check_policy(config, parent, plan):
             and not profile.get("extends") and parent["sandbox"]["type"] in {
                 "workspaceWrite", "readOnly", "dangerFullAccess"},
             "cannot safely reproduce a custom or external permission profile")
+    roots = parent.get("runtimeWorkspaceRoots")
+    require(roots is None or roots == [parent["cwd"]], "extra project workspace roots")
     agents = config.get("agents") or {}
     require(agents.get("enabled") is not False and (config.get("features") or {}).get("multi_agent") is not False,
             "agent tools disabled by the host")
@@ -228,6 +240,10 @@ def check_policy(config, parent, plan):
 
 
 def check_worker(reply, parent, route, writing):
+    roots = reply.get("runtimeWorkspaceRoots")
+    require(roots is None or roots == [reply["cwd"]], "extra worker workspace roots")
+    require(reply.get("approvalsReviewer") == parent.get("approvalsReviewer"),
+            "worker approval reviewer changed")
     require(reply["modelProvider"] == parent["modelProvider"]
             and reply["approvalPolicy"] == parent["approvalPolicy"], "worker provider or approval policy changed")
     require(reply["model"] == route.get("model", parent["model"]), "worker model mismatch")
