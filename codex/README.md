@@ -478,16 +478,37 @@ report=$(mktemp -d)
 python3 -B codex/live.py --live --deslop-behavior --output "$report"
 python3 -B codex/live.py --live --deslop-tools --output "$report"
 python3 -B codex/live.py --live --native-pair --output "$report"
-python3 -B codex/live.py --live --ab --max-tokens 2000000 --output "$report"
-python3 -B codex/paired_eval.py "$report/ab.json"
+python3 -B codex/live.py --live --ab --max-tokens 1350000 --output "$report"
+python3 -B codex/live.py --live --ab-work --max-tokens 650000 --output "$report"
 ```
 
 - [판단 실험](deslop_eval.py)은 최대 여섯 번의 모델 선택을 고정된 편집·검증 절차와 대조합니다. 커밋 전 선택, 꼭 필요한 설명·검증 보존, 군더더기 제거와 새 후보 재검증을 확인합니다. 읽기 전용·승인 없음·기존 커밋 푸시만 요청한 경우에는 실제 합성 저장소의 HEAD·인덱스·파일이 바뀌지 않아야 합니다.
 - [도구 실험](tool_eval.py)의 `--deslop-tools`는 `poteto-mode` 본문과 커밋 요청만 줍니다. 모델이 직접 `deslop`을 읽고 검사·편집·스테이징·재검증·커밋 도구를 선택했는지 기록합니다. 별도 임시 Git 저장소에서 고정된 파일과 검사만 다루고 Git 전송을 막습니다. 모델이 임의 셸, 경로, 테스트 코드나 푸시를 지정할 수 없습니다. 이 실험은 제한된 도구 선택을 측정합니다.
 - `--native-pair`는 실제 네이티브 자식 둘에게 서로 다른 합성 과제와 역할별 확인 코드를 줍니다. 로컬 MCP 도구가 CLI의 호출자·부모 ID와 답을 대조한 뒤 그 자리에서 서로 다른 일회성 표식을 발급합니다. 부모가 각 표식을 역할별로 정확히 돌려줘야 수신으로 셉니다. `exec --json`에서 wait가 비어도 이 독립 증거는 확인할 수 있습니다. 이 실험의 통과는 수신에 한정됩니다. 별도 종료 통보와 로드 목록이 없으면 해제는 미확정입니다.
 - [A/B](paired_eval.py)는 .10의 60개 고정 과제와 `deslop` 하나에 각각 새 스레드 두 개를 씁니다. 같은 모델·추론 강도·권한·질문·출력 형식으로 본문 유무만 바꾸고, 미주입 우선과 주입 우선을 번갈아 적용합니다. 본문을 직접 넣는 실험입니다. 사전 점검은 로컬 모의 응답으로 실제 CLI 요청의 본문과 공통 문맥을 대조합니다. `automate-me`의 내장 `skill-creator` 추가 호출은 두 조건에서 모두 실행 단위로 막습니다. 설치된 플러그인의 명시 호출·미호출은 `verify.py`에서 별도로 검사합니다.
-- 최대 122회이며 관측 입력과 출력 합계에 다음 호출의 32,768토큰 여유분을 더해 한도를 검사합니다. 진행 중 사용량은 한도를 넘을 수 있습니다. 사용량 누락이나 중단된 예약은 자동으로 다시 실행하지 않습니다. 한 쌍만 별도 확인하려면 빈 전용 폴더에서 `--ab --only automate-me`처럼 지정합니다. 최초 실험과 섞지 마세요.
-- `ab.json`은 각 시행의 해시·순서·스레드 해시·판정·시간·토큰을, `ab-summary.json`은 과제별 차이(주입값에서 미주입값을 뺀 값)와 비교 가능한 쌍 수를 담습니다. 마지막 오프라인 명령은 원문 없이 재집계합니다. 정확 일치와 제한된 사후 동치, 미확정을 구분합니다. 시간은 절전 등 시계 차이가 감지된 쌍을 분리하며 `--exclude-time 스킬명`으로 이미 확인한 예외를 `comparable_seconds`에서만 뺄 수 있습니다. 과제당 한 쌍이고 캐시·서버 상태·선택형 답 형식의 영향을 받으므로 일반 성능이나 비용 절감을 결론 내릴 수 없습니다.
+- `--ab-work`는 [별도 합성 프로젝트 13개](work_cases.py)를 각 두 번 실행합니다. 최초 실험에서 어느 한쪽이라도 문자열이 달랐던 12개 스킬과 `deslop`을 미리 골랐습니다. 본문 외의 입력·모델·도구·권한은 한 쌍 안에서 동일합니다. CLI는 임시 작업 폴더에서 읽기 전용으로 실행하고, [제한된 도구](work_eval.py)만 별도 합성 폴더에 정해진 형식의 산출물을 쓸 수 있습니다. 모델이 지정한 명령·경로·코드를 실행하지 않습니다. 실사용 프로젝트에서의 성공률이나 61개 전체의 작업 성공률로 일반화할 수 없습니다.
+- `--ab`는 최대 122회, `--ab-work`는 최대 26회입니다. **두 명령의 한도는 독립적**입니다. 예시는 200만 토큰을 두 실험에 나눕니다. 각각 누적 입력과 출력 합계에 다음 호출의 여유분 32,768토큰과 65,536토큰을 더해 시작 여부를 확인합니다. 진행 중 사용량은 이를 넘을 수 있습니다. 사용량 누락이나 중단된 예약은 자동으로 다시 실행하지 않습니다. 한 쌍만 확인하려면 별도 빈 폴더에서 `--ab --only automate-me` 또는 `--ab-work --only swarm`을 사용하세요. 같은 폴더에서 이전 실행의 한도를 바꾸지 마세요.
+
+### 세 지표 읽기
+
+| 지표 | 평가 단위 | 통과 기준 |
+|---|---|---|
+| 문자열 일치 `exact` | 61개 텍스트 과제 | JSON 배열을 파싱하고 모든 원소의 문자열을 그대로 비교합니다. 값에 단위를 추가해도 문자열은 달라집니다. |
+| 의미 정확성 `semantic` | 같은 61개 응답 | [사전에 고정한 필드 규칙](semantic_eval.py)으로 값과 단위, 정렬·중복, 항목명, 승인 조건을 확인합니다. 예를 들어 시간 단위와 목록의 쉼표 뒤 공백은 지정된 필드에서만 허용합니다. 명확히 틀린 필드가 있으면 실패하고, 판별할 수 없는 표현만 남으면 미확정입니다. |
+| 작업 성공률 `task_success` | 독립적으로 호출한 13개 작업 | 도구 호출자와 순서, 실제 산출물 및 독립 검사가 모두 일치해야 합니다. 예를 들어 이관을 두 번 적용하고, 원장 검사가 정상 구현과 재로딩 결함을 구별하는지 확인합니다. `deslop`은 보호할 줄이 남아 있고 수정 후 테스트가 통과해야 합니다. 채팅으로만 완료를 주장하면 실패합니다. |
+
+다음 명령은 저장된 기록만 읽습니다. 단독 평가에는 해당 JSON 한 파일만 지정하세요. 함께 비교할 때는 같은 CLI·모델·설정을 사용하고 서로 다른 스레드로 실행한 기록을 사용합니다.
+
+```sh
+python3 -B codex/paired_eval.py "$report/ab.json" --scores
+python3 -B codex/paired_eval.py "$report/work.json" --scores
+python3 -B codex/paired_eval.py "$report/ab.json" --work-journal "$report/work.json" --scores
+python3 -B codex/paired_eval.py "$report/ab.json" --work-journal "$report/work.json" --csv
+```
+
+- `confirmed_percent`는 전체 예정 과제 중 통과가 확인된 비율이고 `judged_percent`는 판정 가능한 과제 중 통과 비율입니다. 각 지표에 통과·실패·미확정 건수를 표시합니다. `paired.delta_pp`는 양쪽 모두 판정 가능한 쌍에서 주입 비율에서 미주입 비율을 뺀 퍼센트포인트입니다. 미실행·통신 중단은 미확정이며 CSV에서 측정하지 않은 지표는 빈칸입니다. 실행 명령의 종료 코드 0은 두 조건의 결과와 사용량을 수집했다는 뜻입니다. 모델이 실패한 과제도 결과에 포함됩니다.
+- `ab.json`, `work.json`에는 실험별 입력·스레드 해시, 판정, 시간과 토큰이 남습니다. `ab-summary.json`, `work-summary.json`에서 과제별 차이를 확인하세요. 본문과 모델 답변 원문은 기록하지 않습니다. 오프라인 대조는 저장된 근거를 집계하며 원문을 다시 판정하지 않습니다. 이전 v1·v2의 정확 일치와 제한된 사후 동치 기록은 그대로 읽습니다. 새 필드 증거가 없는 과거 실행에는 새 의미 점수를 부여하지 않습니다.
+- 텍스트 시간 비교는 절전 등 시계 차이를 분리합니다. `--exclude-time 스킬명`은 지정한 쌍을 `comparable_seconds`에서만 제외합니다. 작업 쌍의 시계 차이는 `clock_gap`에 남습니다. 과제당 한 쌍이며 캐시와 서버 상태의 영향을 받습니다.
 
 ### 기존 기준 과제와 reflect 진단
 
@@ -518,6 +539,7 @@ python3 codex/port.py --output "$(mktemp -d)"
 python3 codex/test_close_agent.py
 python3 codex/test_deslop.py -v
 python3 codex/test_live.py -v
+python3 -B codex/test_quality.py -v
 uv run --no-project --script codex/test_migration.py -v
 uv run --no-project --script codex/test_runners.py -v
 uv run --no-project --script codex/test_sync.py -v

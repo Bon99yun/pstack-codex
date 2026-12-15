@@ -152,23 +152,54 @@ def check_injection(work, env, cached):
     print(f"{len(SKILLS)} installed skill pairs, Korean multi-skill prompt, 4 extra controls and synthetic failure verified")
 
 
-def check_inline(work, env, cached, only=None):
+def check_inline(work, env, cached, only=None, *, work_samples=False):
     """Observe the literal paired input at a local Responses endpoint, even with the plugin installed."""
     import live
     import paired_eval
 
-    _, jobs = paired_eval.design("loopback", only=only)
+    if work_samples:
+        import test_quality
+        import tool_eval
+        import work_eval
+    suite = work_eval if work_samples else paired_eval
+    _, jobs = suite.design("loopback", only=only)
     context = {}
-    with capture() as (requests, number):
+
+    def respond(_):
+        # These scripted calls stay on the mock response side. The actual
+        # prompt and subsequent paid trial never receive a reference solution.
+        if not work_samples or len(requests) > 1:
+            return "fixture"
+        code = ";".join(f"await tools.mcp__fixture__{k}({json.dumps(v)})"
+                        for k, v in test_quality.script(info["name"]))
+        return {"type": "custom_tool_call", "namespace": "functions", "name": "exec",
+                "id": "f0", "call_id": "call0", "input": code}
+
+    def invoke_pair(prompt, options):
+        return subprocess.run([*args, *options, "-"], input=prompt, cwd=work, env=env,
+                              timeout=25, text=True, capture_output=True, check=False)
+
+    with capture(respond) as (requests, number):
         args = [*paired_eval.command()[:-1],
                 "-c", 'model_provider="fixture"', "-c", 'model_providers.fixture.name="Fixture"',
                 "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{number}/v1"',
-                "-c", 'model_providers.fixture.wire_api="responses"', "-"]
+                "-c", 'model_providers.fixture.wire_api="responses"']
         for info, prompt, _ in jobs:
-            result = subprocess.run(args, input=prompt, cwd=work, env=env, timeout=25, text=True,
-                                    capture_output=True, check=False)
-            assert result.returncode == 0 and len(requests) == 1, info["name"]
-            request = requests.pop()
+            if work_samples:
+                with tempfile.TemporaryDirectory(prefix="wire-", dir="/tmp") as tmp:
+                    issues = []
+                    project = work_eval.work_cases.Project(info["name"], tmp)
+                    with tool_eval.serve(project, Path(tmp) / "rpc", issues) as options:
+                        result = invoke_pair(prompt, options)
+                    assert result.returncode == 0 and len(requests) == 2, info["name"]
+                    events = [json.loads(line) for line in result.stdout.splitlines()]
+                    evidence = work_eval.evaluate(events, project, issues)
+                    assert work_eval.grade(dict(evidence, name=info["name"], seconds=0))["task_success"], info["name"]
+            else:
+                result = invoke_pair(prompt, [])
+                assert result.returncode == 0 and len(requests) == 1, info["name"]
+            request = requests[0]
+            requests.clear()
             assert request["model"] == live.MODEL and request["reasoning"]["effort"] == "low"
             messages = request["input"]
             assert messages[-1]["role"] == "user" and messages[-1]["content"][0]["text"] == prompt
@@ -176,10 +207,13 @@ def check_inline(work, env, cached, only=None):
             body = (cached / "skills" / info["name"] / "SKILL.md").read_text()
             assert "<name>pstack:" not in text and "<name>skill-creator</name>" not in text
             assert "`sandbox_mode` is `read-only`" in text
+            if work_samples:
+                assert "mcp__fixture" in json.dumps(messages[:-1])
             assert text.count(body) == int(info["arm"] == "with"), info["name"]
             common = [{k: v for k, v in m.items() if k != "id"} for m in messages[:-1]]
             assert common == context.setdefault(info["name"], common), info["name"]
-    print(f"{len(jobs)} paired inline CLI requests verified independently at the loopback endpoint")
+    kind = "work" if work_samples else "inline"
+    print(f"{len(jobs)} paired {kind} CLI trials verified independently at the loopback endpoint")
 
 
 
@@ -419,6 +453,7 @@ def smoke(source, ref):
         check_server(work, env, cached)
         check_injection(work, env, cached)
         check_inline(work, env, cached)
+        check_inline(work, env, cached, work_samples=True)
         check_commands(work, env, cached)
         cli("remove", PLUGIN)
         cli("marketplace", "remove", "pstack-codex")

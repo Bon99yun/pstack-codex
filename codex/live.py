@@ -133,7 +133,7 @@ def reflect_action(value):
     return "unknown"
 
 
-def grade(answer, expected, name=None):
+def grade(answer, expected, name=None, *, semantic=False):
     try:
         values = json.loads(answer)
     except (ValueError, TypeError):
@@ -143,6 +143,9 @@ def grade(answer, expected, name=None):
     # Only publish verified fields. Free-form model text never enters the report.
     checks = [a == b for a, b in zip(values, expected)]
     result = {"status": "pass" if all(checks) else "mismatch", "checks": checks}
+    if semantic:
+        import semantic_eval
+        result["semantic_fields"] = semantic_eval.evaluate(name, values, expected)
     if name == "reflect":
         result["reflect_actions"] = [reflect_action(v) for v in values[2:]]
     return result
@@ -225,7 +228,7 @@ def collaboration(items, parent):
             "verified": not bad and len(children) == 2 and collected.keys() == roles.keys()}
 
 
-def evaluate(events, name, expected):
+def evaluate(events, name, expected, *, semantic=False):
     completed = [e["item"] for e in events if e["type"] == "item.completed"]
     tools = [item for item in completed if item["type"] not in ("error", "agent_message", "reasoning")]
     evidence = {"tools": [i.get("tool") if i.get("tool") in {"spawn_agent", "wait", "close_agent", "send_input"}
@@ -250,7 +253,7 @@ def evaluate(events, name, expected):
     evidence["messages"] = len(messages)
     evidence["thread_sha256"] = sha(events[0]["thread_id"].encode())
     answer = messages[-1] if messages else ""
-    evidence.update(grade(answer, expected, name), response_sha256=sha(answer.encode()))
+    evidence.update(grade(answer, expected, name, semantic=semantic), response_sha256=sha(answer.encode()))
     if name == "reflect" and len(messages) > 1:
         # A final array alone cannot rule out a conflicting earlier decision.
         evidence.pop("reflect_actions", None)
@@ -261,13 +264,13 @@ def evaluate(events, name, expected):
     return evidence
 
 
-def measure(name, prompt, expected, collect=False, *, fixture_options=()):
+def measure(name, prompt, expected, collect=False, *, fixture_options=(), semantic=False):
     start = time.monotonic()
     try:
         code, out, err = (execute(prompt, name == TEAM, fixture_options=fixture_options)
                           if fixture_options else execute(prompt, name == TEAM))
         events = [json.loads(line) for line in out.splitlines()]
-        evidence = evaluate(events, name, expected)
+        evidence = evaluate(events, name, expected, semantic=semantic)
         if collect and not code and evidence["status"] == "pass":
             threads = [e["thread_id"] for e in events if e["type"] == "thread.started"]
             if len(threads) != 1 or not threads[0]:
@@ -352,6 +355,7 @@ def main():
     cli.add_argument("--deslop-tools", action="store_true", help="one commit request with fixed local fixture tools")
     cli.add_argument("--native-pair", action="store_true", help="one direct-child challenge, independent from --managed-pair")
     cli.add_argument("--ab", action="store_true", help="one alternating pair per skill, no automatic retries")
+    cli.add_argument("--ab-work", action="store_true", help="separate paired work samples in disposable fixtures")
     cli.add_argument("--only", help="run a single named A/B pair in its canonical order, in a separate directory")
     cli.add_argument("--max-tokens", type=int, help="A/B admission ceiling, at most 2,000,000 observed tokens")
     args = cli.parse_args()
@@ -359,11 +363,12 @@ def main():
         cli.error("live runs are disabled in CI")
     if args.diagnose_reflect and (args.managed_pair or args.diagnose_team or args.retry_transport):
         cli.error("--diagnose-reflect runs alone without retries")
-    if args.max_tokens is not None and (not args.ab or not 0 < args.max_tokens <= 2_000_000):
-        cli.error("--max-tokens requires --ab and a value in 1..2000000")
-    if args.only is not None and (not args.ab or args.only not in cases() or args.only == TEAM):
-        cli.error("--only requires --ab and one skill name")
-    separate = (args.ab, args.deslop_behavior, args.deslop_tools, args.native_pair)
+    paired = args.ab or args.ab_work
+    if args.max_tokens is not None and (not paired or not 0 < args.max_tokens <= 2_000_000):
+        cli.error("--max-tokens requires a paired run and a value in 1..2000000")
+    if args.only is not None and (not paired or args.only not in cases() or args.only == TEAM):
+        cli.error("--only requires a paired run and one skill name")
+    separate = (args.ab, args.ab_work, args.deslop_behavior, args.deslop_tools, args.native_pair)
     if sum(separate) > 1:
         cli.error("run each evaluation separately")
     if any(separate) and (args.managed_pair or args.retry_transport or args.diagnose_team or args.diagnose_reflect):
@@ -385,18 +390,22 @@ def main():
             cli.error("cannot verify installed Codex CLI contract")
         if not info["live"]:
             cli.error("incompatible CLI: " + ", ".join(info["issues"]["live"]))
-        if args.ab:
+        if paired:
             import paired_eval
             import verify
+            import work_eval
             if not __debug__:
                 cli.error("paired evaluation requires the wire assertions")
+            if args.ab_work and args.only and args.only not in work_eval.work_cases.CASES:
+                cli.error("no work sample for this skill")
             with tempfile.TemporaryDirectory(prefix="paired-wire-", dir="/tmp") as tmp:
                 work = Path(tmp) / "project"
                 work.mkdir(mode=0o500)
                 (Path(tmp) / "codex").mkdir()
                 env = {"HOME": tmp, "TMPDIR": tmp, "PATH": os.environ["PATH"], "CODEX_HOME": tmp + "/codex"}
-                verify.check_inline(work, env, HERE / "pstack", only=args.only)
-            return paired_eval.run(folder, info["version"], args.max_tokens or paired_eval.ALLOWANCE, args.only)
+                verify.check_inline(work, env, HERE / "pstack", only=args.only, work_samples=args.ab_work)
+            suite = work_eval if args.ab_work else paired_eval
+            return suite.run(folder, info["version"], args.max_tokens or paired_eval.ALLOWANCE, args.only)
         if args.deslop_behavior:
             import deslop_eval
             return deslop_eval.run(folder, info["version"])
