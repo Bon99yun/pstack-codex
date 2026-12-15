@@ -3,14 +3,21 @@ import asyncio
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).parent / "pstack/scripts"))
 import pstack_capacity as resources
 from pstack_jobs import Run
 from pstack_protocol import Refusal
-from pstack_usage import observe, reservation_for, totals, usage_report, validate_ledger
+from pstack_usage import (
+    observe,
+    reservation_for,
+    settlement,
+    totals,
+    usage_report,
+    validate_ledger,
+)
 
 
 class Pressure(unittest.IsolatedAsyncioTestCase):
@@ -74,6 +81,47 @@ class Pressure(unittest.IsolatedAsyncioTestCase):
         with patch("pstack_jobs.sample", return_value=(3, "plan")):
             await run.phase(False)
         self.assertEqual([r["status"] for r in run.rows.values()], ["failed", "failed", "pending", "pending"])
+
+    async def test_preparing_hold_loses_capacity_before_server_or_before_turn(self):
+        for stage in ("launch", "turn"):
+            with self.subTest(stage=stage):
+                run = self.job(40)
+                run.exe, run.parent = "fixture", {}
+                run.state["owner"] = {"base": "base"}
+                run.plan.update(timeout_seconds=3)
+                run.tasks["a"].update(write_paths=[])
+                run.tasks["b"].update(reserve_tokens=15)
+                row = run.rows["a"]
+                row["route"] = {}
+                waiting = run.reserve(run.tasks["a"], row, {})
+                peer = run.reserve(run.tasks["b"], run.rows["b"], {})
+                self.assertEqual(usage_report(run.state)["remaining"]["tokens"], 0)
+
+                def overrun(*args, peer=peer, **kwargs):
+                    # B's actual usage arrives before A can send turn/start.
+                    peer.update(submitted=True, usage={"totalTokens": 20})
+                    return {"thread": {"id": "a"}, "model": "fixture"}
+
+                rpc = AsyncMock()
+                rpc.config.return_value = {"agents": {"enabled": False}}
+                rpc.start.side_effect = overrun
+                if stage == "launch":
+                    overrun()
+                with patch("pstack_jobs.git_step", return_value=run.state["owner"]), patch(
+                        "pstack_jobs.check_worker"), patch("pstack_jobs.server") as server:
+                    server.return_value.__aenter__.return_value = rpc
+                    await run.consume(run.tasks["a"], row, waiting)
+                self.assertEqual(rpc.start.await_count, int(stage == "turn"))
+                rpc.turn.assert_not_awaited()
+                self.assertEqual(row["status"], "blocked")
+                self.assertIn("before dispatch", row["handoff"])
+                self.assertEqual(waiting["status"], "cancelled")
+                self.assertFalse(waiting["submitted"])
+                self.assertEqual(settlement(waiting), "released")
+                self.assertEqual(usage_report(run.state)["remaining"], {"tokens": 20})
+                self.assertIsNone(reservation_for(run.tasks["a"], usage_report(run.state)))
+                self.assertEqual(reservation_for({"reserve_tokens": 20}, usage_report(run.state)), {"tokens": 20})
+                validate_ledger(run.state)
 
 
 class Accounting(unittest.TestCase):

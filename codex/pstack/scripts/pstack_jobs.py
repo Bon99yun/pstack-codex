@@ -57,6 +57,10 @@ from pstack_usage import (
 )
 
 
+class BudgetClosed(Refusal):
+    """Another attempt exhausted the balance while this one was preparing."""
+
+
 def location(root, name, create=False, check_new=False):
     base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
     require(base.is_absolute(), "XDG_STATE_HOME must be absolute")
@@ -323,6 +327,13 @@ class Run:
     def admitted(self):
         return not self.cancelled() and not usage_report(self.state)["stop"]
 
+    def check_dispatch(self):
+        if self.cancelled():
+            raise asyncio.CancelledError
+        stop = usage_report(self.state)["stop"]
+        if stop:
+            raise BudgetClosed(stop + " before dispatch")
+
     def attempt_count(self, row):
         return sum(a.get("revision", 0) == row.get("revision", 0) for a in row["attempts"])
 
@@ -509,9 +520,7 @@ class Run:
             elif row["combined"]:
                 cwd = await git_step(verify, self.root, self.folder, self.state)
                 attempt["digest"] = self.state["bundle"]["digest"]
-            if self.cancelled():
-                raise asyncio.CancelledError
-            require(self.admitted(), "budget closed before launch")
+            self.check_dispatch()
             text = await asyncio.wait_for(self.execute(task, row, attempt, cwd), self.plan["timeout_seconds"])
             require(await git_step(identity, self.root) == self.state["owner"], "base changed while worker ran")
             changes = []
@@ -527,6 +536,10 @@ class Run:
         except asyncio.CancelledError:
             row.update(status="cancelled", handoff="check retained work before any follow-up")
             raise
+        except BudgetClosed as exc:
+            # No model response exists. Cancel only this undispatched hold and
+            # retain the task's budget refusal independently of worker failures.
+            row.update(status="blocked", handoff=str(exc))
         except Unreaped as exc:
             row.update(status="interrupted", handoff=str(exc))
             self.state["unreaped"] = True
@@ -541,7 +554,8 @@ class Run:
         except (OSError, KeyError, ValueError, TypeError, IndexError, AttributeError, subprocess.SubprocessError):
             row.update(status="failed", handoff="invalid CLI response or local I/O failure")
         finally:
-            attempt.update(status=row["status"], ended=int(time.time()))
+            unsent_block = row["status"] == "blocked" and not attempt["submitted"]
+            attempt.update(status="cancelled" if unsent_block else row["status"], ended=int(time.time()))
             if "handoff" in row:
                 attempt["reason"] = row["handoff"][:512]
             if retry and self.attempt_count(row) <= task["retries"]:
@@ -571,7 +585,7 @@ class Run:
                     observe(attempt, data, self.plan["prices"])
                 self.persist()
 
-            require(self.admitted(), "budget closed before turn")
+            self.check_dispatch()
             prompt = worker_prompt(task, self.state["owner"]["base"], self.rows, row)
             # From here through an unconfirmed transport failure the worker may
             # have been billed. Commit this uncertainty before sending turn/start.

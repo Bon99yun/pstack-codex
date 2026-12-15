@@ -400,8 +400,10 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
             plan_from(self.plan)
 
     def test_budget_exact_fit_and_smallest_fitting_job(self):
-        self.define(task("one", "slow", reserve_tokens=25), task("big", reserve_tokens=26),
-                    task("fits", "slow", reserve_tokens=15), task("next", reserve_tokens=1),
+        # The fixture reports 20 tokens per request. Neither hold may be
+        # underpriced in an exact-fit test, regardless of dispatch order.
+        self.define(task("one", "slow", reserve_tokens=20), task("big", reserve_tokens=26),
+                    task("fits", "slow", reserve_tokens=20), task("next", reserve_tokens=1),
                     budget={"tokens": 40}, max_parallel=2)
         data = self.execute(code=1)
         self.assertEqual(data["counts"], {"succeeded": 2, "blocked": 2})
