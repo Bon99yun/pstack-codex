@@ -94,7 +94,7 @@
       <div>
         <p class="eyebrow">Codex CLI용 pstack</p>
         <h1>스킬 색인 <span>61</span></h1>
-        <p>새 Codex 세션에서 아래 호출명 뒤에 원하는 작업을 적으세요. 호출명을 누르면 해당 스킬 원문이 열립니다.</p>
+        <p>새 Codex 세션에서 호출명 뒤에 원하는 작업을 적으세요. 목록에서 호출명을 누르면 스킬 원문이 열립니다.</p>
         <p>61개에 원칙 24개가 포함됩니다. <code>setup-pstack</code>과 <code>deslop</code>만 암시적 선택을 허용합니다.</p>
       </div>
       <aside class="find">
@@ -120,6 +120,12 @@
         </ol>
       </nav>
       <div class="entries">
+        <div class="notice">
+          <h2>목적별 호출 예시</h2>
+          <p class="sample"><a href="#how">설정 확인</a> · <code>$pstack:how</code> 환경 변수와 설정 파일의 값이 다르면 어느 쪽을 써? 우선순위를 정하는 함수를 찾아 줘.</p>
+          <p class="sample"><a href="#why">도입 배경</a> · <code>$pstack:why</code> 지금 쓰는 테스트 도구를 고른 이유를 커밋과 PR에서 찾아 줘. 추정은 따로 표시해 줘.</p>
+          <p class="sample"><a href="#deslop">커밋 전 검토</a> · <code>$pstack:deslop</code> 스테이징한 변경에서 불필요한 코드와 주석을 찾아 줘. 수정 없이 제안만 해 줘.</p>
+        </div>
         <section id="start">
           <h2><span aria-hidden="true">01</span> 시작과 설정</h2>
           <dl>

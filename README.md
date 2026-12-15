@@ -1,6 +1,6 @@
 # pstack for Codex CLI
 
-[Project guide](https://bon99yun.github.io/pstack-codex/) · [한국어 안내서](codex/README.md) · [Find a skill](https://bon99yun.github.io/pstack-codex/skills/) · [Install](#install-and-verify) · [Documentation map](llms.txt)
+[Project guide](https://bon99yun.github.io/pstack-codex/) · [한국어 안내서](codex/README.md) · [Find a skill](https://bon99yun.github.io/pstack-codex/skills/) · [한국어 스킬 목록](https://bon99yun.github.io/pstack-codex/ko/skills/) · [Install](#install-and-verify) · [Documentation map](llms.txt)
 
 **[Bon99yun/pstack-codex](https://github.com/Bon99yun/pstack-codex)** is an independent OpenAI Codex CLI plugin based on [pstack by Lauren Tan (poteto)](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack/README.md). We built this Cursor pstack port so developers working in a terminal can trace unfamiliar code, reproduce a bug and check a fix without translating Cursor instructions on every task. This is an unofficial fork, unaffiliated with Cursor or OpenAI.
 
