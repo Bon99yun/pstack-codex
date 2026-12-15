@@ -18,8 +18,8 @@ A prompt states the intent and the check for done. The playbook supplies the ste
 
 ## Load the context first
 
-- For a noisy report, ask the agent to restate the underlying issue in its own words and in plain language before it does anything else. A misreading shows up before any code exists.
-- In a fresh chat supply a scoped handoff to `$pstack:recall`. It has no automatic access to previous conversations.
+- For a noisy report, ask the agent to restate the underlying issue in its own words and in plain English before it does anything else. A misreading shows up before any code exists.
+- In a fresh chat, `$pstack:recall` earlier work on the topic. Supply authorized records or a handoff for context the new agent lacks.
 - Before a change to unfamiliar code, ask `$pstack:how` for the mechanics and `$pstack:why` for the reasons. An agent with no traced model fixes the symptom at the first plausible spot.
 - Ask `$pstack:teach` to make the case for a choice, as in "convince me it fixes the cause and not the symptom". A case is easier to check than a summary.
 
@@ -33,14 +33,14 @@ A prompt states the intent and the check for done. The playbook supplies the ste
 ## Follow up short
 
 - "do it", "continue", and "keep going until done" are whole prompts once the chat holds the task.
-- Repeat the explicit `$pstack:poteto-mode` invocation when you want the workflow again. State what scope still applies.
+- Start with "new task" when the subject changes. Otherwise the mode treats the message as the next step.
 
 ## Before stepping away
 
-- State the time or iteration budget, allowed writes and stop conditions.
-- Give one repeatable check, a stop condition and a maximum number of attempts.
+- Say "im going to bed" or "im stepping away" so the agent proceeds within the granted scope.
+- Write done as checks every iteration can run, and give the in-session loop that predicate.
 - Ask for a fresh worktree off a named base.
-- Name the exact actions you authorize and any actions that must wait for review.
+- Pre-answer what the agent would stop for, such as "don't ask me before committing".
 - Ask for a decision log to audit later.
 - Give an exit: "if you're truly stuck after a few hours, stop and write up why".
 
@@ -48,4 +48,4 @@ A prompt states the intent and the check for done. The playbook supplies the ste
 
 - Restate the goal: "i said the goal is to repro. i did not ask for a fix yet."
 - Name the principle: "apply prove it works. show me the real output, not the build log."
-- Invoke a principle explicitly, for example `$pstack:principle-prove-it-works show the observed result`.
+- A principle name works because the agent already read the rule. Its reply names the decision the rule changed.

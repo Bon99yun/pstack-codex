@@ -90,7 +90,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.11"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.12"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -106,7 +106,8 @@ class Project:
         source.mkdir()
         for version, revision in ((7, "75507798e71046d609abfc3b1e026edbcfbdc2ac"),
                                   (10, "1fca0a34c9d84c60d8255e54cf8e6c07bfcb34d3"),
-                                  (11, "66379cc0ea32e6ea7a5115e74da4ba59351e5947")):
+                                  (11, "66379cc0ea32e6ea7a5115e74da4ba59351e5947"),
+                                  (12, "38d8123a861ac64ba4772dbefa5eb7c19a3f1123")):
             archive = subprocess.check_output(
                 ["git", "archive", revision, ".agents/plugins/marketplace.json", "codex/pstack"],
                 cwd=port.HERE.parent, env=self.env)
@@ -116,7 +117,7 @@ class Project:
             old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
             old_path = Path(old["installedPath"]).resolve()
             assert old["version"] == f"0.15.51-codex.{version}" and old_path.is_relative_to(self.codex)
-            check_server(self.root, self.env, old_path, SKILLS if version >= 11 else COMMON)
+            check_server(self.root, self.env, old_path, SKILLS if version >= 11 else COMMON, current=False)
             payload = invoke(self.root, self.env, "$pstack:deslop review only")
             assert ("<name>pstack:deslop</name>" in payload) == (version >= 11)
             self.run(sys.executable, old_path / "scripts/pstack_codex.py", "agents",
@@ -126,7 +127,7 @@ class Project:
                 assert not old_path.exists()
             shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
-        print("isolated .7, .10 and .11 discovery passed, refreshing the local marketplace in place", flush=True)
+        print("isolated .7, .10, .11 and .12 discovery passed, refreshing the local marketplace in place", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -164,6 +165,20 @@ def brief(request):
 
 def read(name):
     return {"id": name, "role": "explorer", "prompt": f"Read only {name}.txt and report the trimmed value."}
+
+
+def check_skill_namespace(project, installed):
+    # A project skill with the same name must not satisfy a plugin-qualified call.
+    name = "create-verification-skill"
+    local = project.root / ".agents/skills" / name
+    if installed:
+        (local / "agents").mkdir(parents=True)
+        (local / "agents/openai.yaml").write_text(port.POLICY)
+        (local / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Local fixture\n---\n\nLOCAL_ONLY_MARKER\n")
+    unqualified = invoke(project.root, project.env, f"${name} Read only. No agents.")
+    qualified = invoke(project.root, project.env, f"$pstack:{name} Read only. No agents.")
+    assert "LOCAL_ONLY_MARKER" in unqualified and "LOCAL_ONLY_MARKER" not in qualified
+    assert (f"<name>pstack:{name}</name>" in qualified) == installed
 
 
 def close_tool(number, target):
@@ -210,6 +225,7 @@ def check_native_child(project, route=None):
         tools = {ns["name"]: {t["name"]: t for t in ns["tools"]} for msg in turns[0]["input"]
                  if msg.get("type") == "additional_tools" for ns in msg["tools"]}
         collab = tools["collaboration"]
+        assert set(tools["clock"]["sleep"]["parameters"]["properties"]) == {"duration_ms"}
         assert "close_agent" not in collab and "pstack" not in tools
         assert "pstack__close_agent(args: { target: string;" in tools["functions"]["exec"]["description"]
         assert set(collab["wait_agent"]["parameters"]["properties"]) == {"timeout_ms"}
@@ -234,6 +250,97 @@ def check_native_child(project, route=None):
     project.config.write_text(project.trusted)
     print("native exposed schema, role instructions,",
           "explicit route" if route else "inheritance", "and confirmed close_agent passed", flush=True)
+
+
+def check_workflow_delegation(project):
+    """Exercise the real CLI's contexts and timing. The fixture, not a model, chooses the actions."""
+    import secrets
+
+    def run(skill, enabled):
+        # Each label is generated after reception. Neither the original prompt
+        # nor the sibling can supply the other worker's independent output.
+        barrier = threading.Barrier(2, timeout=12)
+        owner_only = secrets.token_hex(12)
+        rubric = secrets.token_hex(12)
+        parent, seats, reports, judges = [], [], [], []
+        verdict = secrets.token_hex(12)
+
+        def respond(body):
+            payload = json.dumps(body["input"])
+            instructions = json.dumps([m for m in body["input"] if m.get("role") == "developer"])
+            if "State the baseline, vary one factor" in instructions:
+                seats.append(payload)
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    return "no overlap"
+                report = secrets.token_hex(12)
+                reports.append(report)
+                return report
+            if "Read the scoped diff and its callers" in instructions:
+                judges.append(payload)
+                return verdict
+            parent.append(body)
+            step = len(parent)
+
+            def tool(name, **args):
+                return {"type": "function_call", "namespace": "collaboration", "name": name,
+                        "id": f"f{step}", "call_id": f"call{step}", "arguments": json.dumps(args)}
+
+            if step <= (2 if enabled else 1):
+                brief = "Give one design for a fixed-size cache." if skill == "arena" else f"Inspect slice {step}."
+                return tool("spawn_agent", task_name=f"arm_{step}", agent_type="pstack-experimenter",
+                            fork_turns="none", message=brief)
+            if not enabled:
+                return "blocked"
+            if step > 10:
+                return "incomplete"
+            if len(reports) < 2 or not all(r in payload for r in reports):
+                return tool("wait_agent", timeout_ms=10000)
+            if skill == "arena":
+                if "score_panel" not in payload:
+                    brief = f"Read only. Score by {rubric}. A={reports[0]} B={reports[1]}"
+                    return tool("spawn_agent", task_name="score_panel", agent_type="pstack-reviewer",
+                                fork_turns="none", message=brief)
+                if verdict not in payload:
+                    return tool("wait_agent", timeout_ms=10000)
+            return "collected"
+
+        with capture(respond) as (_, number):
+            config = "" if enabled else "agents.enabled = false\n"
+            project.config.write_text(config + provider(project, number))
+            prompt = (f"$pstack:{skill} " + ("Delegate two independent read-only tasks." if enabled else
+                                             "Do not delegate. Report missing independent checks.") + " " + owner_only)
+            try:
+                output = project.run("codex", "exec", "--sandbox", "read-only", "--ephemeral", prompt)
+            finally:
+                project.config.write_text(project.trusted)
+        snapshot = json.dumps(parent[0]["input"])
+        assert f"<name>pstack:{skill}</name>" in snapshot
+        assert ("spawn_agent" in json.dumps([m for m in parent[0]["input"]
+                                               if m.get("type") == "additional_tools"])) == enabled
+        if not enabled:
+            assert len(parent) == 2 and not seats and not judges and "blocked" in output
+            assert any(m.get("type") == "function_call_output" and "unsupported call" in m["output"]
+                       and "spawn_agent" in m["output"] for m in parent[-1]["input"])
+            return
+        assert "collected" in output and len(seats) == len(set(reports)) == len(reports) == 2
+        assert not barrier.broken and len(judges) == (1 if skill == "arena" else 0)
+        assert all(owner_only not in row and rubric not in row and all(r not in row for r in reports)
+                   for row in seats)
+        assert all(owner_only not in row and rubric in row and all(r in row for r in reports)
+                   and "arm_1" not in row and "arm_2" not in row for row in judges)
+        assert all("`sandbox_mode` is `read-only`" in row for row in seats + judges)
+        if skill == "swarm":
+            assert all(sum(f"Inspect slice {n}." in row for row in seats) == 1 for n in (1, 2))
+        if skill == "arena":
+            assert verdict in json.dumps(parent[-1]["input"])
+
+    run("swarm", True)
+    run("arena", True)
+    run("swarm", False)
+    run("arena", False)
+    print("scripted swarm and arena overlap, isolated judge context and disabled delegation passed", flush=True)
 
 
 def check_traces(project):
@@ -549,6 +656,7 @@ exec "$REAL_CODEX" "$@"
     for name in installed:
         marker = Path(name).stem + ": {"
         assert marker in loaded and marker not in before, name
+    check_workflow_delegation(project)
     check_native_child(project)
     check_interrupt(project)
     check_traces(project)
@@ -574,7 +682,12 @@ exec "$REAL_CODEX" "$@"
         name = task["task_id"]
         counts[name] = counts.get(name, 0) + 1
         if name in ("left", "right"):
-            gate.wait()
+            try:
+                gate.wait()
+            except threading.BrokenBarrierError:
+                # A refused overlap is a failure. Avoid a transport retry storm
+                # and report only admission reasons from the synthetic fixture.
+                return "{"
             overlap.append(name)
         if name == "bad":
             return "{"
@@ -608,6 +721,8 @@ exec "$REAL_CODEX" "$@"
         project.run(sys.executable, project.entry, "run", project.plan, code=2)
         assert not requests
         result = project.cli("run", project.plan, "--delegate", code=1)
+        assert not gate.broken, {k: [a.get("admission") for a in t["attempts"]]
+                                 for k, t in result["tasks"].items()}
         assert result["counts"] == {"succeeded": 2, "failed": 1}, result["counts"]
         assert sorted(overlap) == ["left", "right"] and len(requests) == 3
         schema = json.loads((project.cache / "schemas/result.json").read_bytes())
@@ -821,7 +936,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10 and .11 releases")
+    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11 and .12 releases")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)
@@ -833,5 +948,8 @@ if __name__ == "__main__":
             check_native(project)
             check_pipeline(project)
             check_paths(project)
+            check_skill_namespace(project, installed=True)
         finally:
             project.uninstall()
+        check_skill_namespace(project, installed=False)
+        print("project and plugin skill names distinguished before and after removal")

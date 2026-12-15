@@ -205,6 +205,6 @@ def main(legacy):
     except (Refusal, OSError, ValueError, KeyError, TypeError, IndexError, AttributeError, subprocess.SubprocessError,
             asyncio.exceptions.TimeoutError) as exc:
         error = str(exc) if isinstance(exc, Refusal) else f"{type(exc).__name__}: check CLI, files and permissions"
-        print(json.dumps({"error": error, "delegation_fallback": "work directly in sequence if safe"}),
+        print(json.dumps({"error": error, "delegation_fallback": "reconcile active work, continue only permitted unaffected steps and report missing independent evidence"}),
               file=sys.stderr)
         return 2

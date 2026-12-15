@@ -1,2 +1,5 @@
+interface:
+  display_name: "👑 Poteto mode"
+  brand_color: "#FFFF00"
 policy:
   allow_implicit_invocation: false

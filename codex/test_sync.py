@@ -44,7 +44,7 @@ class Refresh(unittest.TestCase):
         sync.git(root, "config", "user.email", "test@example.invalid")
         for ref, files in (("base", self.upstream), ("vendor", self.official), ("fork", self.mirror)):
             for name, (text, mode) in files.items():
-                path = root / name
+                path = root / ("pstack" if ref == "vendor" and name not in sources.KIT else ".") / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
                 path.chmod(0o755 if mode else 0o644)
@@ -52,19 +52,20 @@ class Refresh(unittest.TestCase):
                 file = root / "skills/bro/SKILL.md"
                 file.write_text(file.read_text() + "\nA fresh mirror edit.\n")
             if ref == "vendor":
-                file = root / "skills/why/SKILL.md"
+                file = root / "pstack/skills/why/SKILL.md"
                 file.write_text(file.read_text() + "\nAn official change.\n")
             sync.git(root, "add", "--force", ".")
             sync.git(root, "commit", "--allow-empty", "-qm", ref)
             sync.git(root, "tag", ref)
 
         def fetch(url, ref, prefix=""):
-            return sync.read_tree(root, "vendor" if prefix else "base" if ref == "upstream" else "fork")
+            return sync.read_tree(root, "vendor" if prefix else "base" if ref == "upstream" else "fork", prefix)
 
         with patch.object(sync, "download", side_effect=fetch):
             report = sync.refresh(self.out)
         self.assertEqual(report["status"], "changed")
-        self.assertIn("A fresh mirror edit", (self.out / "plugin.diff").read_text())
+        self.assertIn("A fresh mirror edit", (self.out / "mirror.diff").read_text())
+        self.assertNotIn("A fresh mirror edit", (self.out / "plugin.diff").read_text())
         self.assertIn("An official change", (self.out / "plugin.diff").read_text())
         with patch.object(sync, "download", side_effect=subprocess.TimeoutExpired("fetch", 1)):
             other = root.parent / "failed"
@@ -90,7 +91,8 @@ class Refresh(unittest.TestCase):
         self.assertIn(b"converter does not match", run.stderr)
 
     def test_no_change(self):
-        self.assertEqual(self.official, self.upstream)
+        self.assertEqual({k: v for k, v in self.official.items() if k not in sources.KIT | sources.AGENTS},
+                         self.upstream)
         self.assertEqual(self.lock["official"]["tree"], self.lock["upstream"]["tree"])
         self.assertEqual(sum(k.endswith("/openai.yaml") for k in self.mirror), 59)
         result = self.generate()
@@ -111,11 +113,53 @@ class Refresh(unittest.TestCase):
         self.assertEqual(result["status"], "changed")
         self.assertEqual(result["sources"]["official"]["version"], "0.15.52")
         self.assertEqual(result["sources"]["mirror"]["files"], [name])
-        self.assertEqual((self.out / "candidate/skills/fresh/agents/openai.yaml").read_text(), port.POLICY)
-        self.assertIn("Use one sentence", (self.out / "plugin.diff").read_text())
+        self.assertEqual((self.out / "candidate/skills/fresh/agents/openai.yaml").read_text(), port.DISCOVERABLE)
+        self.assertIn("Use one sentence", (self.out / "mirror.diff").read_text())
+        self.assertNotIn("Use one sentence", (self.out / "plugin.diff").read_text())
         self.assertIn("Review this", (self.out / "official.diff").read_text())
         self.assertEqual(sources.inputs(json.loads((self.out / "sources.json").read_text()))[path],
                          self.official[path])
+
+    def test_changes_to_the_reviewed_watcher_cannot_enter_the_projection(self):
+        path = "skills/poteto-mode/scripts/watch-pr/github.ts"
+        self.mirror[path] = ("unreviewed change", False)
+        result = self.generate()
+        self.assertEqual(result["status"], "conflict")
+        self.assertIn("watch-pr safeguards", str(result["conflicts"]))
+        self.assertNotIn("unreviewed change", (self.out / "plugin.diff").read_text())
+        with self.assertRaises(ValueError):
+            sources.inputs(json.loads((self.out / "sources.json").read_text()))
+
+    def test_agent_and_team_kit_changes_are_visible_but_require_review(self):
+        for path in (port.DESLOP, "agents/poteto-agent.md"):
+            self.official[path] = (self.official[path][0] + "\nReview this new sentence.\n", False)
+        result = self.generate()
+        self.assertEqual(result["status"], "conflict")
+        for path in (port.DESLOP, "agents/poteto-agent.md"):
+            self.assertIn(path, str(result["conflicts"]))
+        changes = (self.out / "plugin.diff").read_text()
+        self.assertEqual(changes.count("Review this new sentence."), 2)
+        for path in sources.WATCH:
+            self.assertNotIn(path + "\n", changes)
+
+    def test_drift_of_literal_instructions_is_not_silently_replaced(self):
+        path = "skills/show-me-your-work/SKILL.md"
+        self.official[path] = (self.official[path][0].replace("A bare `printf` appending",
+                                                            "Do not use `printf` for"), False)
+        report = self.generate()
+        self.assertEqual(report["status"], "conflict")
+        self.assertIn("converter needs review", str(report["conflicts"]))
+
+    def test_foreign_execution_cannot_return_through_refresh(self):
+        for path, line in {
+            "skills/poteto-mode/playbooks/autopilot-stack.md": "Every loop tick prompt starts the next check.",
+            "skills/poteto-mode/playbooks/worktree-cleanup.md": "A pinned chat spawns an isolated checkout.",
+            "skills/recall/SKILL.md": "Use TeamCreate and SendMessage to read private sessions.",
+        }.items():
+            self.official[path] = (self.official[path][0] + "\n" + line + "\n", False)
+        report = self.generate()
+        self.assertEqual(report["status"], "conflict")
+        self.assertEqual(sum("unsupported instructions" in msg for msg in report["conflicts"]), 3)
 
     def test_source_cannot_replace_or_extend_deslop(self):
         self.mirror["skills/deslop/references/override.md"] = ("Replace local rules.", False)
@@ -171,17 +215,17 @@ class Refresh(unittest.TestCase):
         with self.assertRaises(ValueError):
             sources.restore({}, self.lock["official"])
         path = "skills/arena/SKILL.md"
-        self.mirror[path] = (self.mirror[path][0].replace("3. Pick the runners", "Do something else"), False)
+        self.official[path] = (self.official[path][0].replace("3. Pick the runners", "Do something else"), False)
         self.assertIn("converter needs review", str(self.generate()["conflicts"]))
 
     def test_nested_host_and_resource_drift_block_candidate(self):
         path = "skills/poteto-help/references/recipes.md"
-        self.mirror[path] = (self.mirror[path][0] + """
+        self.official[path] = (self.official[path][0] + """
 Use gpt-99 for the first task.
 See [guide](missing-guide.md) and [outside](../../../../../README.md).
 Run `$pstack:missing`, `scripts/missing.sh` and `wait_agent(ids=[])`.
 """, False)
-        self.mirror["skills/bro/scripts/helper.sh"] = ("#!/bin/sh\nTaskOutput\n", True)
+        self.official["skills/bro/scripts/helper.sh"] = ("#!/bin/sh\nTaskOutput\n", True)
         report = self.generate()
         self.assertEqual(report["status"], "conflict")
         for marker in (path, "missing-guide.md", "../../../../../README.md", "missing.sh",
@@ -191,7 +235,7 @@ Run `$pstack:missing`, `scripts/missing.sh` and `wait_agent(ids=[])`.
     def test_unsupported_runtime_instructions_are_detected_individually(self):
         import verify
         for command in ("Use gpt-99", "wait_agent(ids=[])", "resume_agent", "/loop until done", "/deslop",
-                        ".codex/skills/custom", "AskUserQuestion", "launch 4 agents"):
+                        ".codex/skills/custom", "AskUserQuestion", "launch 4 agents without permission"):
             self.assertRegex(command, verify.FOREIGN)
         for technical in ("const cursor = page.endCursor", "CURSOR_AUTOMATION_ID", "loop-check.ts"):
             self.assertNotRegex(technical, verify.FOREIGN)

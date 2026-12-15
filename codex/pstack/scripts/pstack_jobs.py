@@ -279,7 +279,7 @@ class Run:
         config, self.parent, models = await asyncio.wait_for(inspect_host(self.exe, self.root, self.lock), 25)
         check_policy(config, self.parent, self.plan)
         native = await asyncio.to_thread(native_tools, self.exe, self.root, ROLES)
-        require(native["available"], native.get("error", "no compatible native delegation tools, work directly in sequence"))
+        require(native["available"], native.get("error", "no compatible native delegation tools, do not dispatch affected work"))
         require(native["child_cap"] is not None and self.plan["max_parallel"] <= native["child_cap"],
                 "host concurrency slots insufficient or unknown, check doctor")
         for route in self.plan["routes"].values():

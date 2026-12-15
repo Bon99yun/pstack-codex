@@ -1,8 +1,17 @@
 {
   "name": "pstack",
-  "version": "0.15.51-codex.12",
-  "description": "Explicit workflows for design, debugging, code cleanup and verification. Adapted from pstack by Lauren Tan and deslop by Cursor.",
+  "version": "0.15.51-codex.13",
+  "description": "if you want to go fast, go deep first. pstack helps you write less, but higher quality code. rigorous agent workflows you can parallelize with confidence. Unofficial Codex port of Lauren Tan's pstack with deslop by Cursor.",
   "license": "MIT",
+  "keywords": [
+    "pstack",
+    "poteto-mode",
+    "workflow",
+    "principles",
+    "agent-style",
+    "subagents",
+    "unslop"
+  ],
   "skills": "./skills/",
   "interface": {
     "displayName": "pstack for Codex",

@@ -3,13 +3,9 @@ name: interrogate
 description: "Use for \"interrogate\", \"adversarial review\", \"multi-model review\", \"challenge this\", \"stress test this code\", \"find blind spots\", or \"tear this apart\". Adversaries try to break a change or design, and only findings proven by a run survive."
 ---
 
-Invoke explicitly with `$pstack:interrogate`.
+Follow higher-priority instructions, AGENTS.md, the user's scope and sandbox. Preserve others' work and secrets. Keep read-only results in chat. Resolve resources from this loaded SKILL.md and never edit the installed plugin. Use only available tools. Before delegation or privileged actions apply [Codex limits](../../CODEX.md). Delegate as directed only when permitted. Respect any user prohibition. Never start another CLI as a fallback. Report blocked steps and missing independent evidence. External writes, commits, installs and destructive actions need specific authorization.
 
-Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
-
-Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
-
-Before each authorized new commit, including commit-and-push, read and follow [deslop](../deslop/SKILL.md) here. Review the exact patch, clean only safe in-scope code and verify the final candidate. Stop on failure or drift. Never edit or create a commit for review-only or push-only requests.
+Before each authorized new commit, including commit-and-push, follow [deslop](../deslop/SKILL.md) in this session. Review and clean only the authorized candidate, then reverify the final patch. Stop on failure or drift. Keep review-only and push-only requests unchanged.
 
 # Interrogate
 
@@ -19,15 +15,15 @@ Adversaries try to break a change or a design. A finding survives only when a ru
 
 The scope is what the user names. Otherwise it is the branch diff from its merge base with the base branch, through the working tree. State the intent with the **in-your-own-words** skill, from the user's message, the commits, and the PR description. Ask the user when the intent is unclear.
 
-## Run passes
+## Fan out
 
-Read [CODEX.md](../../CODEX.md). Test distinct failure hypotheses yourself sequentially against the same scoped changes. Optional agents require an explicit user request and permission. Give each authorized reviewer a disjoint probe, the intent and this brief. Inspect commands for safety before rerunning them.
+Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy only approved, nonsecret changes in scope into each isolated worktree. Spawn each adversary independently using the available general agent with a fresh brief. If isolation or delegation is blocked, report which adversaries are missing. Keep local probes separate. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:
 
-> Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Use only authorized isolated repros. If unavailable, report the verification gap. Report each finding with a title, the exact command, the redacted output, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
+> Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
 
 ## Verify
 
-Read [arena Phase F](../arena/SKILL.md) and reproduce each finding with a checked, authorized command. Keep a finding when the output shows the failure and the failure breaks the intent. Drop the rest. Merge findings that share a root cause.
+Verify each finding per arena Phase F by rerunning its command after checking safety, scope and permissions. Redact secrets in all output. Count unverifiable findings as dropped with the reason. Keep a finding when the output shows the failure and the failure breaks the intent. Drop the rest. Merge findings that share a root cause.
 
 Skip arena Phases C, D, and E. Adversaries find different failures, so the verdict keeps every verified finding, not one adversary's list.
 
@@ -36,5 +32,3 @@ Skip arena Phases C, D, and E. Adversaries find different failures, so the verdi
 - **Intent**: the restatement.
 - **Findings**: for each verified finding, the command, its output, how it breaks the intent, and the adversaries that found it. Say "no verified findings" when none survive.
 - **Dropped**: for each adversary, the count of dropped findings and why.
-
-For specifically requested native delegation, check the live `collaboration` schema and [protocol](../../CODEX.md) first. Check capacity with `list_agents`, use `spawn_agent` only for independent permitted slices and record each returned `task_name`. Collect updates with `wait_agent` and reconcile every result. Check `interrupt_agent` and release behavior in the protocol before cancelling. If a requested role, tool or capacity is missing, report it and continue safe work sequentially. Never duplicate a pending writer.

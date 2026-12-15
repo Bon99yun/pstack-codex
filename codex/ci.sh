@@ -27,7 +27,7 @@ python -B codex/pstack/scripts/pstack_protocol.py
 node --version
 bun --version
 cargo --version
-units=(ci admission close_agent deslop live quality sync runners migration workflow)
+units=(ci admission close_agent deslop fidelity live quality sync runners migration workflow)
 case "$1" in
   local)
     # Only local_ci.py supplies the committed checkout and private profile.

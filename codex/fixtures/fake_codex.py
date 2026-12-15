@@ -245,6 +245,15 @@ def turn(params):
             return
     if action == "slow":
         time.sleep(0.45)
+    if action == "meet":
+        # Keep both real processes alive until the other turn has started.
+        # The admission loop may take several samples to recover a second slot.
+        (HOME / ("arrived-" + name)).touch()
+        deadline = time.monotonic() + 12
+        while len(list(HOME.glob("arrived-*"))) < 2:
+            if time.monotonic() >= deadline:
+                raise AssertionError("no second worker")
+            time.sleep(0.02)
     if action == "abort":
         os._exit(7)
     if action == "approve":

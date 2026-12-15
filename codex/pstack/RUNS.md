@@ -1,10 +1,10 @@
 # Running pstack
 
-Read [the protocol](CODEX.md) first. A skill invocation, old plan, or role template cannot authorize delegation. If the user did not explicitly request it for this task, or current instructions, tools or permissions forbid it, do the safe slices directly in order. Never use a CLI to bypass a missing or denied host tool.
+Read [the protocol](CODEX.md) first. For native delegation follow the selected skill and the host's permission rules. A user prohibition or higher restriction takes precedence. The managed launcher always requires a separate user request, an approved plan and explicit delegation permission. Never use a CLI to bypass a missing or denied host tool.
 
 ## Native tools in the current session
 
-Use the live tool schema. If the user explicitly requested a specific role and it is listed by the host, use its exact name in `agent_type`. Otherwise leave role, model and effort unset. The project templates use `pstack-` followed by explorer, implementer, reviewer, verifier, writer, experimenter or comment-sicko. A user can opt in with `agents install` and open a fresh session in a trusted project. Activation never grants permission to launch an agent.
+Use the live tool schema. Use a role's exact `agent_type` only when it fits the requested work, is listed by the host and is permitted. Otherwise use the available general agent with the scoped role brief. Inherit model and effort unless a supported override is authorized. The project templates use `pstack-` followed by explorer, implementer, reviewer, verifier, writer, experimenter or comment-sicko. A user can opt in with `agents install` and open a fresh session in a trusted project. Activation never grants permission to launch an agent.
 
 Apply the collection, interruption and release checks in [CODEX.md](CODEX.md). A host session has its own limits. The queue, checkpoints and worktrees below control only the separately selected CLI workflow.
 
@@ -19,7 +19,7 @@ text(ack.received)
 
 Use the release procedure only after collection or a confirmed failure or interruption. Replay projected facts with `python3 "$plugin_root/scripts/pstack_trace.py" < "$trace_file"`. Check the direct parent, path, role, thread and turn IDs, terminal state and result digest. A correct parent answer or an empty wait cannot prove receipt. `verified` requires evidence for every observed child. `all_unloaded` separately requires a close notification and a loaded-thread check for each child. Missing role metadata, ambiguous history, conflicting IDs or failed turns must be reported.
 
-Workers and the launcher never commit. If the user separately requests a commit after apply, the owning session follows [deslop](skills/deslop/SKILL.md) on the final candidate. A successful bundle test cannot cover subsequent edits.
+Managed workers, restricted role templates and the launcher never commit. If the user separately requests a commit after apply, the owning session follows [deslop](skills/deslop/SKILL.md) on the final candidate. A successful bundle test cannot cover subsequent edits.
 
 ## Diagnostics and local roles
 
@@ -60,6 +60,6 @@ With `integration`, all writers start from the same commit. Readers downstream o
 - The launcher considers only ready tasks, highest `priority` first (−100 to 100, default 0), then plan order. It checks CPU and memory before starting more work, respects `max_parallel` and the approved slots, and lets existing jobs finish as load rises. Missing measurements reduce the target to one.
 - Set task-level `reserve_tokens` and `reserve_usd_micros` within the corresponding `budget.tokens` and `budget.usd_micros` limits. Each omitted estimate reserves the full remaining balance for that limit. Each attempt reserves before launch. A pre-request cancellation releases its hold. Uncertain dispatch or missing final usage blocks further budgeted starts including retries and resume. Check `settlement`, `usage.reserved`, `usage.remaining` and `usage.over_budget`. Running turns can exceed a reservation or the total limit. Prices are explicit per-model micro-USD per million tokens. Estimates are never invoices.
 
-This distribution reuses Lauren Tan's MIT-licensed pstack 0.15.51 and [backnotprop's common skill adaptations](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37). Its managed launcher, roles and stricter explicit invocation policy are maintained separately.
+This distribution reuses Lauren Tan's MIT-licensed pstack 0.15.51 and [backnotprop's fork PR and terminal output fixes](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37). Its managed launcher, roles and stricter explicit invocation policy are maintained separately.
 
 The worker sandbox covers the checkout. Path ownership is checked before launch and against actual Git changes before acceptance and application. It is not a per-file OS permission. The launcher declines interactive approvals and leaves uncertain work for review. Treat output as untrusted evidence and omit secrets from plans and reports.

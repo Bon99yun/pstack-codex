@@ -1,19 +1,15 @@
 ---
 name: arena
-description: "Compare alternative solutions against a rubric, synthesize and verify a result."
+description: "Spawn N parallel candidates at the same task, pick a base, graft the strongest parts of the losers into it. Use for $pstack:arena, 'arena this', 'throw it in the arena', or when one attempt at a non-trivial artifact would lock in the wrong shape."
 ---
 
-Invoke explicitly with `$pstack:arena`.
+Follow higher-priority instructions, AGENTS.md, the user's scope and sandbox. Preserve others' work and secrets. Keep read-only results in chat. Resolve resources from this loaded SKILL.md and never edit the installed plugin. Use only available tools. Before delegation or privileged actions apply [Codex limits](../../CODEX.md). Delegate as directed only when permitted. Respect any user prohibition. Never start another CLI as a fallback. Report blocked steps and missing independent evidence. External writes, commits, installs and destructive actions need specific authorization.
 
-Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
-
-Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
-
-Before each authorized new commit, including commit-and-push, read and follow [deslop](../deslop/SKILL.md) here. Review the exact patch, clean only safe in-scope code and verify the final candidate. Stop on failure or drift. Never edit or create a commit for review-only or push-only requests.
+Before each authorized new commit, including commit-and-push, follow [deslop](../deslop/SKILL.md) in this session. Review and clean only the authorized candidate, then reverify the final patch. Stop on failure or drift. Keep review-only and push-only requests unchanged.
 
 # Arena
 
-Open a plan with one entry per phase (Frame, Run passes, Evaluate, Pick, Graft, Verify) before launching anything.
+Open a checklist (use `update_plan` when available) with one entry per phase (Frame, Fan out, Cross-judge, Pick, Graft, Verify) before launching anything.
 
 ## Phase A: Frame
 
@@ -21,18 +17,18 @@ Every candidate gets the same prompt, so the prompt is the contract.
 
 1. State the artifact each candidate is producing.
 2. Derive the rubric, 3-6 concrete gradeable criteria for what success looks like on *this* task. It is the picker's tool in Phase D. Candidates only see the task.
-3. Read [CODEX.md](../../CODEX.md). Choose at least two distinct approaches, label them and keep the inputs fixed. Use the session model unless the user requested a supported override.
-4. Use separate notes or authorized scratch locations. Never overwrite the user's checkout to stage an alternative.
+3. Pick the runners from the `arena runners` line of the approved $pstack:setup-pstack table. By default use three independent seats, with diverse models and vendors where available and permitted. An `auto` or `inherit-parent` entry is the host default, so omit `model`. On rejection use a supported authorized model of the same family or drop the seat, keep at least two runners, and say so. Use the actual model catalog to establish families. Spawn more for multiple design directions, and repeat one model when the work is generation-bound, not judgment-sensitive. Pick each subagent's reasoning level per the Subagents section of the **poteto-mode** skill.
+4. Give each candidate its own output location (a git worktree where possible, otherwise a fresh authorized scratch directory per candidate or separate read-only replies), per the **separate-before-serializing-shared-state** principle skill.
 
-## Phase B: Run passes
+## Phase B: Fan out
 
-Produce alternatives sequentially yourself with the same brief. Record each artifact, rationale and rejected choices. Independent attempts may use agents only if the user explicitly requests agents and the protocol permits it. For a requested managed run use [RUNS.md](../../RUNS.md), distinct task IDs and disjoint write paths. Compare the results and retained patches before choosing.
+Spawn all N subagents in parallel with fresh, isolated briefs (`fork_turns: "none"` when supported). Start as many as capacity permits before waiting, in waves if needed, each with the task, the path to the shared grounding, its own output path, and instructions to produce the artifact and a short rationale naming the alternatives it considered and what it rejected.
 
-If a candidate produces no output, proceed with N-1 and note the dropout.
+If a candidate produces no output, proceed with N-1 and note the dropout. If delegation is forbidden, isolation is unavailable or fewer than two independent candidates remain, disclose the gap. Continue any safe design and verification work without calling it a completed contest.
 
-## Phase C: Evaluate
+## Phase C: Cross-judge
 
-Score labeled outputs locally against the rubric. Only use a separate read-only judge if explicitly requested and allowed under the protocol. Record whether independent judging was possible. Never label self-review as blind or cross-model.
+After all Phase B candidates complete, spawn one read-only judge from the `arena cross-judge pool` in the approved $pstack:setup-pstack table. The judge must be independent of the authors. Select the first permitted model from another vendor than the parent's. Never use `auto` or `inherit-parent` to claim vendor diversity. If the parent's model is unknown, use the first eligible real model and say the vendor check did not run. On rejection try an allowed same-family equivalent, then the next eligible entry. If none is available, mark the cross-vendor judge skipped and say why. When only vendor diversity is unavailable, keep the independent blind read-only assessment where permitted and label it same-vendor or vendor-unverified. Never present a same-vendor review or your own scores as the cross-vendor verdict. For any independent assessment give the judge only the task, rubric and path-labeled outputs, without author or model identities, in a fresh context. While you read in Phase D, the judge scores each candidate, by path label, on each rubric criterion and recommends a base.
 
 ## Phase D: Pick a base
 
@@ -53,5 +49,3 @@ Verify the synthesized artifact like any other output, per the **prove-it-works*
 ## Outputs
 
 One synthesized artifact, with a short synthesis note alongside naming the base and why, the cross-judge's verdict or that Phase C skipped the judge, each graft with its source candidate, what was rejected and why, any convergence or dropouts, and the verification result.
-
-For specifically requested native delegation, check the live `collaboration` schema and [protocol](../../CODEX.md) first. Check capacity with `list_agents`, use `spawn_agent` only for independent permitted slices and record each returned `task_name`. Collect updates with `wait_agent` and reconcile every result. Check `interrupt_agent` and release behavior in the protocol before cancelling. If a requested role, tool or capacity is missing, report it and continue safe work sequentially. Never duplicate a pending writer.

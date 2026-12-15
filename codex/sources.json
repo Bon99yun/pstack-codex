@@ -3,7 +3,7 @@
     "revision": "0a7e681e52d45436846fd182ca728e7d5b5f7435",
     "tree": "defc4895e1ba72b7192d051a9560ee9d0c6ad363",
     "version": "0.15.51",
-    "sha256": "8f13942d60fd3589fcbcced3a3f1a4b88279a829d48b52e7e6409638884371d6",
+    "sha256": "d569a8d38d54c24826b1ebefcd79b6a1d52cbbcf6ae3afbaa5fd7828338414e3",
     "delta": {}
   },
   "upstream": {
@@ -11,7 +11,12 @@
     "tree": "defc4895e1ba72b7192d051a9560ee9d0c6ad363",
     "version": "0.15.51",
     "sha256": "8f13942d60fd3589fcbcced3a3f1a4b88279a829d48b52e7e6409638884371d6",
-    "delta": {}
+    "delta": {
+      "agents/comment-sicko.md": null,
+      "agents/poteto-agent.md": null,
+      "cursor-team-kit/LICENSE": null,
+      "cursor-team-kit/skills/deslop/SKILL.md": null
+    }
   },
   "mirror": {
     "revision": "dc4938dcef15a2b1417cc5457a2e3a5b1bdade37",

@@ -1,15 +1,28 @@
-"""Codex-specific skill navigation. Never infer a skill path from the user's cwd."""
+"""Translate only the reviewed host-specific fragments of the official text."""
+import json
 import re
+from pathlib import Path
 
-RULE = """Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
+RULE = """Follow higher-priority instructions, AGENTS.md, the user's scope and sandbox. Preserve others' work and secrets. Keep read-only results in chat. Resolve resources from this loaded SKILL.md and never edit the installed plugin. Use only available tools. Before delegation or privileged actions apply [Codex limits](../../CODEX.md). Delegate as directed only when permitted. Respect any user prohibition. Never start another CLI as a fallback. Report blocked steps and missing independent evidence. External writes, commits, installs and destructive actions need specific authorization."""
 
-Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback."""
+COMMIT = """Before each authorized new commit, including commit-and-push, follow [deslop](../deslop/SKILL.md) in this session. Review and clean only the authorized candidate, then reverify the final patch. Stop on failure or drift. Keep review-only and push-only requests unchanged."""
 
-COMMIT = """Before each authorized new commit, including commit-and-push, read and follow [deslop](../deslop/SKILL.md) here. Review the exact patch, clean only safe in-scope code and verify the final candidate. Stop on failure or drift. Never edit or create a commit for review-only or push-only requests."""
+EDITS = json.loads(Path(__file__).with_name("compat.json").read_text())
 
-AUTHORING = """## Codex discovery
 
-For a new project skill confirm the project root and nearest applicable instructions. Use a unique lowercase name under `.agents/skills/`. Keep `SKILL.md`, relative resources and `agents/openai.yaml` together. Set `policy.allow_implicit_invocation` to `false` in that YAML file. Preserve existing policies when maintaining a skill. Show a real `$name` prompt with the final unqualified name. In this plugin a skill such as `$pstack:how` keeps the plugin prefix. In a fresh session verify discovery and explicit invocation, then a normal prompt without it. Report missing access. Never change trust or global settings."""
+def calls(text, names):
+    return re.sub(r"(?<![\w./])/({})(?![\w/-])".format("|".join(map(re.escape, names))), r"$pstack:\1", text)
+
+
+def translate(path, text):
+    # Match literal spans exactly once. A changed anchor must never swallow a
+    # new instruction at a refresh, even when its surrounding headings survive.
+    for before, after in EDITS.get(path.as_posix(), []):
+        if not before or text.count(before) != 1:
+            raise ValueError(f"Review changed upstream text in {path}: {before[:55]!r}")
+        text = text.replace(before, after)
+    return text
+
 
 TOOLS = """## Find the installed tools
 
@@ -29,52 +42,43 @@ def navigation(text, names):
         return f"- [**{label}.**](../{name}/SKILL.md)"
 
     text = text.replace("**Sequence Work into Verifiable Units** (**principle-sequence-verifiable-units**).",
-                        "**Sequence Verifiable Units.**")
+                        "[**Sequence Work into Verifiable Units**](../principle-sequence-verifiable-units/SKILL.md) "
+                        "(**principle-sequence-verifiable-units**).")
     text = re.sub(r"^- \*\*([A-Z][^*\n]+)\.\*\*", principle, text, flags=re.MULTILINE)
-    text = re.sub(r"Each leaf is the .*", "Follow the link to the exact skill.", text)
-    text = text.replace("open its steps at `playbooks/<title>.md`, with the title in kebab case",
-                        "follow its link below")
-    start = text.index("Investigation, Bug fix,")
-    titles = text[start:].strip().rstrip(".").split(", ")
-    return text[:start] + "\n".join(f"- [{label}](playbooks/{label.lower().replace(' ', '-')}.md)"
-                                    for label in titles) + "\n"
+    titles, count = re.subn(r"^Investigation, Bug fix, [^\n]+Opening a PR\.$",
+                            lambda m: ", ".join(f"[{label}](playbooks/{label.lower().replace(' ', '-')}.md)"
+                                                for label in m[0][:-1].split(", ")) + ".",
+                            text, flags=re.MULTILINE)
+    if count != 1:
+        raise ValueError("review playbook routes")
+    return titles
+
+
+EXAMPLE = ("> Illustrative Notes fixture only. This plugin does not ship Notes or control-notes. "
+           "Discover the real project commands and verify them in approved scratch space.\n\n")
+BOOK_COMMIT = ("For each authorized new commit follow [deslop](../../deslop/SKILL.md) "
+               "and reverify the final patch. Apply [Codex limits](../../../CODEX.md) throughout.")
 
 
 def adapt(path, text, names):
+    text = calls(translate(path, text), names)
+    text = text.replace(".cursor/skills/", ".agents/skills/")
     key = path.parts[1] if path.name == "SKILL.md" else path.stem
     if "feature-map-example" in path.parts:
-        text = ("> Illustrative Notes fixture only. This plugin does not ship Notes or control-notes. "
-                "Discover the real project commands and verify them in approved scratch space.\n\n" + text)
-        text = text.replace("`NOTES_DATA_DIR=/tmp/notes-verify-$RUN_ID`", '`NOTES_DATA_DIR="$(mktemp -d)"`')
-        text = text.replace("notes create --title <title> --body <body>", 'notes create --title "$title" --body "$body"')
-        text = text.replace("notes search <query>", 'notes search "$query"')
+        text = EXAMPLE + text
     if key == "poteto-mode" and path.name == "SKILL.md":
         text = navigation(text, names)
     if key in {"setup-pstack", "poteto-help"}:
         text += "\n" + TOOLS + "\n"
-    if key in {"create-verification-skill", "create-formal-verification-skill",
-               "authoring-a-skill", "automate-me", "reflect"}:
-        text += "\n" + AUTHORING + "\n"
-    if key in {"swarm", "arena", "interrogate"}:
-        text = text.replace("Fan out", "Run passes").replace("Cross-judge", "Evaluate")
-        text += """
-For specifically requested native delegation, check the live `collaboration` schema and [protocol](../../CODEX.md) first. Check capacity with `list_agents`, use `spawn_agent` only for independent permitted slices and record each returned `task_name`. Collect updates with `wait_agent` and reconcile every result. Check `interrupt_agent` and release behavior in the protocol before cancelling. If a requested role, tool or capacity is missing, report it and continue safe work sequentially. Never duplicate a pending writer.
-"""
-    if key == "statechart":
-        text = text.replace("## Run\n", """## Run
-
-Set `skill_dir` to the absolute directory containing this loaded SKILL.md. From the intended project or authorized scratch copy, bind the input file variables and a fresh output path `out`. Inspect input code first. Put options after the required arguments. The examples use a named config for TLA+ and a declaration for Lean.
-""")
-        text = re.sub(r"^<skill dir>/scripts/statechart SPEC.tla .*",
-                      '\"$skill_dir/scripts/statechart\" \"$spec\" --config \"$cfg\" --out \"$out\"', text, flags=re.MULTILINE)
-        text = re.sub(r"^<skill dir>/scripts/statechart FILE.lean .*",
-                      '\"$skill_dir/scripts/statechart\" \"$file\" \"$theorem\" --out \"$out\"', text, flags=re.MULTILINE)
-        text = text.replace("Work in a scratch folder in an authorized scratch directory",
-                            "Work in an authorized scratch directory")
-        text = text.replace("<skill dir>/scripts/statechart.ts", '"$skill_dir/scripts/statechart.ts"')
-    if key == "show-me-your-work":
-        text = text.replace("Keep one canonical log.", """The helper requires POSIX and Python 3.9 or later. Resolve the approved directory with `pwd -P` first. For a catch-up request read the selected log only. If writes are outside scope, return the rows in chat. Otherwise set `skill_dir` to the absolute directory containing this loaded SKILL.md and `log` to an approved, unlinked project or scratch log. Keep one canonical log.""")
-        text = text.replace("`scripts/log.sh <logfile> <phase> <decision> <why> <evidence> <result>`",
-                            '`"$skill_dir/scripts/log.sh" "$log" "$phase" "$decision" "$why" "$evidence" "$result"`')
-        text = re.sub(r"A bare `printf` appending .*", "Never append to a different format or a symlink.", text)
-    return text
+    if key in {"swarm", "arena", "interrogate", "figure-it-out"}:
+        text = text.replace("a todolist", "a checklist (use `update_plan` when available)")
+        text = text.replace("the todolist", "the checklist")
+    if key in {"setup-pstack", "automate-me"}:
+        text = text.replace("Prefer AskQuestion", "Prefer the host's structured question tool when available")
+    if path.parent.name == "playbooks":
+        text = re.sub(r"`playbooks/([\w-]+\.md)`", r"[\1](\1)", text)
+        text = text.replace(" (default `claude-opus-5-5-xhigh-fast`)", " (inherit unless configured and allowed)")
+        if key in {"autonomous-run", "autopilot-full", "autopilot-stack", "babysit", "bug-fix", "feature",
+                   "hillclimb", "opening-a-pr", "pause-safely", "refactoring", "shipping"}:
+            text = text.replace("\n", "\n\n" + BOOK_COMMIT + "\n", 1)
+    return text.strip() + "\n"

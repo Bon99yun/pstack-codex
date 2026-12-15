@@ -27,6 +27,10 @@ def read_tree(repo, ref, prefix=""):
     revision = git(repo, "rev-parse", ref + "^{commit}").decode().strip()
     tree = git(repo, "rev-parse", revision + ":" + prefix).decode().strip()
     entries = git(repo, "ls-tree", "-rlz", tree).decode().split("\0")[:-1]
+    if prefix == "pstack":
+        # Resolve the bundled skill and license from the same commit as pstack.
+        entries += git(repo, "ls-tree", "-rlz", revision, "--", "cursor-team-kit/skills/deslop",
+                       "cursor-team-kit/LICENSE").decode().split("\0")[:-1]
     selected, names, total = {}, [], 0
     for entry in entries:
         meta, name = entry.split("\t", 1)
@@ -34,7 +38,8 @@ def read_tree(repo, ref, prefix=""):
         mode, kind, oid, size = meta.split()
         if mode not in ("100644", "100755") or kind != "blob":
             raise ValueError(f"symlink, submodule or special file: {name!r}")
-        if name in ("plugin.json", "LICENSE") or name.startswith("skills/"):
+        if (name in ("plugin.json", "LICENSE") or name.startswith("skills/")
+                or prefix == "pstack" and name.startswith(("agents/", "cursor-team-kit/"))):
             total += int(size)
             if int(size) > 4_000_000 or total > 20_000_000:
                 raise ValueError("oversized source")
@@ -98,7 +103,7 @@ def candidate(out, old_lock, lock, base):
     out.mkdir(mode=0o700, exist_ok=False)
     old = sources.snapshots(old_lock, base)
     current = sources.snapshots(lock, base)
-    merged, conflicts = sources.merge(*current)
+    merged, conflicts = sources.project(*current)
     report = {"conflicts": conflicts, "sources": {}, "review": [], "review_only": True}
     for key, before, after in zip(("official", "upstream", "mirror"), old, current):
         changed = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
@@ -108,7 +113,8 @@ def candidate(out, old_lock, lock, base):
                                   "tree_changed": old_lock[key]["tree"] != lock[key]["tree"]}
         (out / f"{key}.diff").write_text("".join(diff(before, after)))
         for name in changed:
-            if name in port.NATIVE or name not in after or name == "LICENSE":
+            if (name in port.NATIVE or name not in after or name.endswith("LICENSE")
+                    or name in sources.KIT | sources.AGENTS or name.lower().startswith("skills/deslop/")):
                 conflicts.append(f"{key}: retained native edit, deletion or license change: {name}")
             if name not in before or not name.endswith(".md"):
                 report["review"].append(f"{key}: {name}")
@@ -119,9 +125,9 @@ def candidate(out, old_lock, lock, base):
     local = distribution(port.DEST)
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            port.build(Path(tmp), records=sources.merge(*old)[0])
+            port.build(Path(tmp), records=sources.project(*old)[0], lock=old_lock)
             baseline = distribution(Path(tmp))
-        port.build(dest, records=merged)
+        port.build(dest, records=merged, lock=lock)
         generated = distribution(dest)
         for path in sorted(local.keys() | baseline.keys()):
             if local.get(path) != baseline.get(path):
@@ -137,7 +143,7 @@ def candidate(out, old_lock, lock, base):
             elif verify.LEAK.search(text) or any(step not in text for step in cases[name]):
                 conflicts.append(f"skill contract drift: {path}")
         (out / "plugin.diff").write_text("".join(diff(local, generated)))
-        port.build(dest, check=True, records=merged)
+        port.build(dest, check=True, records=merged, lock=lock)
         report["candidate_sha256"] = sources.checksum(generated)
         report["skills"] = sum(p.endswith("/SKILL.md") for p in generated)
     except (ValueError, KeyError, IndexError, TypeError, OSError) as exc:

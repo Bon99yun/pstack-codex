@@ -1,15 +1,11 @@
 ---
 name: statechart
-description: "Check a TLA+ model with TLC or a Lean 4 proof and draw it as Mermaid. Report shortest bug paths for TLA+, and plain-language lemma graphs, proof trees, gaps, failing steps, native code, and custom axioms for Lean 4. Use for $pstack:statechart."
+description: "Check a TLA+ model with TLC or a Lean 4 proof and draw it as Mermaid. Report shortest bug paths for TLA+, and plain-English lemma graphs, proof trees, gaps, failing steps, native code, and custom axioms for Lean 4. Use for $pstack:statechart."
 ---
 
-Invoke explicitly with `$pstack:statechart`.
+Follow higher-priority instructions, AGENTS.md, the user's scope and sandbox. Preserve others' work and secrets. Keep read-only results in chat. Resolve resources from this loaded SKILL.md and never edit the installed plugin. Use only available tools. Before delegation or privileged actions apply [Codex limits](../../CODEX.md). Delegate as directed only when permitted. Respect any user prohibition. Never start another CLI as a fallback. Report blocked steps and missing independent evidence. External writes, commits, installs and destructive actions need specific authorization.
 
-Work directly and sequentially by default. Never delegate unless the user explicitly requests agents for this task and the session allows it. Before any delegation read [the Codex protocol](../../CODEX.md). Inherit model and effort. Use only exposed tools. Stay within requested writes and sandbox permissions. External writes, commits, installs and destructive actions need specific authorization.
-
-Check the requested project, working directory and applicable AGENTS.md rules. Keep read-only work in chat. Resolve resources from this loaded SKILL.md and sibling skills as `../<name>/SKILL.md`, including the `principle-` prefix for principles. Quote absolute tool paths and run from the target project. Never edit the installed plugin or start another CLI as a fallback.
-
-Before each authorized new commit, including commit-and-push, read and follow [deslop](../deslop/SKILL.md) here. Review the exact patch, clean only safe in-scope code and verify the final candidate. Stop on failure or drift. Never edit or create a commit for review-only or push-only requests.
+Before each authorized new commit, including commit-and-push, follow [deslop](../deslop/SKILL.md) in this session. Review and clean only the authorized candidate, then reverify the final patch. Stop on failure or drift. Keep review-only and push-only requests unchanged.
 
 # Statechart
 
@@ -17,34 +13,34 @@ Draw how a TLA+ system moves between states or how a Lean 4 proof works, in the 
 
 ## Run
 
-Set `skill_dir` to the absolute directory containing this loaded SKILL.md. From the intended project or authorized scratch copy, bind the input file variables and a fresh output path `out`. Inspect input code first. Put options after the required arguments. The examples use a named config for TLA+ and a declaration for Lean.
+Set `skill_dir` to the absolute directory containing this loaded SKILL.md. Run from the intended project or approved scratch copy. Inspect input code and use a fresh allowed output directory. Automatic provisioning is off. Only after install approval set `PSTACK_ALLOW_INSTALL=1` for one invocation.
 
 `scripts/statechart` runs `scripts/statechart.ts` with Node 22.18 to 22.x, Node 23.6 or later, Bun 1.1.5 or later, or Deno 2.0 or later. On native Windows, run `node --disable-warning=ExperimentalWarning "$skill_dir/scripts/statechart.ts"` with Node 22.18 to 22.x, or Node 23.6 or later. The first positional argument picks TLA+ or Lean 4 mode. `--out DIR` must be new or empty in both modes.
 
 ### TLA+ models
 
-Work in an authorized scratch directory, write a TLA+ spec and its config, and run:
+Work in a scratch folder outside the repo, write a TLA+ spec and its config, and run:
 
 ```sh
-"$skill_dir/scripts/statechart" "$spec" --config "$cfg" --out "$out"
+"$skill_dir/scripts/statechart" SPEC.tla [--config FILE] [--view FILE] [--out DIR]
 ```
 
-Use TLA2TOOLS and JAVA or existing mise tools. Automatic provisioning is off. Only with explicit install approval set PSTACK_ALLOW_INSTALL=1 for one invocation. Inspect model inputs, view code and Lake scripts before running. Use a fresh allowed output directory. `--tactics` applies only to Lean.
+Use TLA2TOOLS and JAVA or an existing mise installation. First-time provisioning of TLC and Java with mise requires permission and network access. `--tactics` applies only to `.lean` files and exits 2 on `.tla` inputs.
 
 ### Lean 4 proofs
 
 Run against a `.lean` file pinned to Lean `v4.34.1`, or a standalone `.lean` file with no `lean-toolchain`:
 
 ```sh
-"$skill_dir/scripts/statechart" "$file" "$theorem" --out "$out"
+"$skill_dir/scripts/statechart" FILE.lean THEOREM [--view FILE] [--tactics] [--out DIR]
 ```
 
 - `THEOREM` takes a full declaration name or a unique dotted suffix in `FILE.lean`. Unsafe declarations and non-theorem definitions exit 2.
 - Point `--out` at a scratch folder outside the repo so charts stay out of your checkout. Without `--out`, output goes to `<short-theorem>-proof` beside `FILE.lean`.
-- `--view FILE` applies a plain-language view module to `lemmas.mmd` and `proof.mmd`.
+- `--view FILE` applies a plain-English view module to `lemmas.mmd` and `proof.mmd`.
 - `--tactics` shows raw Lean tactic lines inside `proof.mmd` boxes.
 - `--config` applies only to TLA+ specs and exits 2 on `.lean` inputs.
-- Toolchain lookup checks `LEAN_SYSROOT`, then `lean` and `lake` on `PATH` from the package root, then a pinned `mise` `http:lean` install for `v4.34.1`. Every resolved binary must report `v4.34.1`. Any other pin or version exits 2.
+- Toolchain lookup checks `LEAN_SYSROOT`, then `lean` and `lake` on `PATH` from the package root, then, only with install authorization, a pinned `mise` `http:lean` install for `v4.34.1`. Every resolved binary must report `v4.34.1`. Any other pin or version exits 2.
 - Runs on a Lake package call `lake setup-file` in place. `lake setup-file` writes the gitignored `.lake/` folder and may create `lake-manifest.json` when the package has none. Copy the Lake package into a temporary folder first so `.lake/` stays out of your checkout.
 
 ## TLA+ workflow
@@ -100,19 +96,19 @@ Aim for 20 arrows or fewer. First coarsen `state()` labels. Merge values that be
 One run elaborates `FILE.lean` once and writes up to four files into `--out`:
 
 - `lemmas.mmd` draws the theorem dependency `flowchart TD`, capped at 60 nodes. Each lemma leads with its docstring summary, clipped on word or clause boundaries, above its short name, and the legend notes `Arrows mean uses`. Solid edges cross compiler auxiliaries only. Dotted `via def` edges cross user definitions, opaques, or inductives. Thick edges trace shortest unproven paths.
-- `proof.mmd` draws the proof tree `flowchart TD` when the theorem has tactic steps, capped at 40 blocks. Boxes omit type and binder preambles and strip repeated parent prefixes like `mp.` from nested splits. They translate the standard Lean case tags `mp`, `mpr`, `inl`, `inr`, `zero`, `succ`, `nil`, `cons`, `true`, and `false` into plain language. Without `--tactics`, boxes omit raw tactic scripts and show claims, new local assumptions, invoked lemmas, and outcomes: `Proven`, `Unproven gap (sorry)`, `Failing step`, `Open goal`, or `Depends on unproven gap`.
+- `proof.mmd` draws the proof tree `flowchart TD` when the theorem has tactic steps, capped at 40 blocks. Boxes omit type and binder preambles and strip repeated parent prefixes like `mp.` from nested splits. They translate the standard Lean case tags `mp`, `mpr`, `inl`, `inr`, `zero`, `succ`, `nil`, `cons`, `true`, and `false` into plain English. Without `--tactics`, boxes omit raw tactic scripts and show claims, new local assumptions, invoked lemmas, and outcomes: `Proven`, `Unproven gap (sorry)`, `Failing step`, `Open goal`, or `Depends on unproven gap`.
 - `report.md` lists the audit verdict, shortest unproven paths, full axiom list, untruncated hypotheses, goals, and tactic scripts per block, lemma statements, and Lean diagnostics scoped to the target theorem.
 - `facts.json` stores `format: 1` JSON from `scripts/lean/Extract.lean`.
 
 ### Write a Lean 4 view
 
-Put plain-language titles, claim summaries, group names, and branch descriptions in a `--view FILE` module:
+Put plain-English titles, claim summaries, group names, and branch descriptions in a `--view FILE` module:
 
 - `title` is a string or `{ lemmas?: string, proof?: string }`.
-- `lemma(info)` returns a plain-language string, `{ label, group?, hide? }`, `null` to hide a clean supporting lemma, or `undefined`.
-- `group(info)` returns a plain-language subgraph title to replace raw module names, `null`, or `undefined`.
-- `branch(info)` returns a plain-language string or `{ label, detail? }` for a proof-tree node. `info` carries stable `id` values like `"root"` and `"root.0"`, plus `goal`, `newHyps`, `tactics`, `lemmas`, `status`, `caseTag`, `rawCaseTag`, `depth`, `isRoot`, `isLeaf`, and `times`. When `times > 1` folds branches with different goals, `info.goal` is `""` and `info.newHyps` is empty.
-- `caseLabel(tag, info)` returns a plain-language edge label for a split branch, or `undefined`.
+- `lemma(info)` returns a plain-English string, `{ label, group?, hide? }`, `null` to hide a clean supporting lemma, or `undefined`.
+- `group(info)` returns a plain-English subgraph title to replace raw module names, `null`, or `undefined`.
+- `branch(info)` returns a plain-English string or `{ label, detail? }` for a proof-tree node. `info` carries stable `id` values like `"root"` and `"root.0"`, plus `goal`, `newHyps`, `tactics`, `lemmas`, `status`, `caseTag`, `rawCaseTag`, `depth`, `isRoot`, `isLeaf`, and `times`. When `times > 1` folds branches with different goals, `info.goal` is `""` and `info.newHyps` is empty.
+- `caseLabel(tag, info)` returns a plain-English edge label for a split branch, or `undefined`.
 
 The compiler enforces three soundness rules:
 
@@ -135,13 +131,13 @@ Show `chart.mmd` for TLA+, or `lemmas.mmd` first with `proof.mmd` as an optional
 
 For TLA+, the chart budget is 500 states counted by TLC on the config as written. Above 500 states, the command draws only bug paths and writes no `chart.mmd` when no rule breaks. It still checks each rule, and `report.md` gives the state count and each bug path. Shrink the model to draw the whole graph.
 
-Render charts with Pele per `references/render.md` when the operator asks for an image or a chart is too large to read as text. If unavailable, present the Mermaid source.
+Render charts with Pele per `references/render.md` when the operator asks for an image or a chart is too large to read as text. Do not use another renderer unless the operator asks for it.
 
 ## Hand off
 
 Give the operator each chart, its Mermaid text, and the command to regenerate the files into a new `--out` folder.
 
 - For TLA+, add one line per bug with the rule, the operator's sentence for that rule, and the numbered path from `report.md`. State what the model leaves out and any steps hidden by `--view`.
-- For Lean 4, lead with the plain-language lemma chart `lemmas.mmd` and include `proof.mmd` as an optional drill-down. List each unproven path and the exit verdict from `report.md`, and note any supporting lemmas hidden by `--view`.
+- For Lean 4, lead with the plain-English lemma chart `lemmas.mmd` and include `proof.mmd` as an optional drill-down. List each unproven path and the exit verdict from `report.md`, and note any supporting lemmas hidden by `--view`.
 
 When a TLA+ model describes code, replay each bug path against the real code as a test or live repro, one step per action. If a bug does not occur, treat the model as wrong until you prove otherwise.

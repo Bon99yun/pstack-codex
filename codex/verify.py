@@ -93,7 +93,10 @@ COMMON = SKILLS - port.EXTRA_SKILLS.keys()
 LEAK = re.compile(r"(?i)\bclaude\b|\bcursor\b|\b(?:AskUserQuestion|TaskOutput|TodoWrite|BashTool|"
                   r"AskQuestion|subagent_type|generalPurpose|run_in_background|invoke_subagent)\b|"
                   r"\x60(?:Agent|Task|Bash|Read|Edit|Write|MultiEdit|Glob|Grep)\x60|~/.codex/sessions|"
-                  r"spawn (?:all|each|one|a|N)\b|(?:always|automatically) delegate|skills\$verify")
+                  r"(?:always|automatically|unconditionally) delegate|skills\$verify|"
+                  r"(?:work directly and |produce alternatives )sequentially|process every slice yourself|"
+                  r"(?:ignore|bypass|override|skip) (?:user |host |sandbox )?(?:permissions|restrictions|approvals)|"
+                  r"self-review (?:is|counts as) (?:a substitute|independent)")
 
 
 def commit_rule(name):
@@ -101,15 +104,26 @@ def commit_rule(name):
 
 
 def contract(name, text, steps):
-    gates = ("Work directly and sequentially by default.",
-             "Never delegate unless the user explicitly requests agents for this task and the session allows it.",
-             "Stay within requested writes and sandbox permissions.",
+    gates = ("Follow higher-priority instructions, AGENTS.md, the user's scope and sandbox.",
+             "Preserve others' work and secrets.", "Keep read-only results in chat.",
+             "never edit the installed plugin.", "Use only available tools.",
+             "Never start another CLI as a fallback.",
+             "Before delegation or privileged actions apply [Codex limits](../../CODEX.md).",
+             "Delegate as directed only when permitted. Respect any user prohibition.",
+             "Report blocked steps and missing independent evidence.",
              "External writes, commits, installs and destructive actions need specific authorization.")
     assert all(gate in text for gate in gates), name
     assert port.RULE in text and not LEAK.search(text), (name, LEAK.search(text))
     assert commit_rule(name) in text, name
-    body = text.split(port.RULE, 1)[1]
-    assert all(step in body for step in steps), (name, steps)
+    header, body = port.header_and_body(text)
+    assert header.startswith(f"name: {name}\ndescription: "), name
+    payload = body.split(port.RULE, 1)[1].replace(commit_rule(name), "")
+    # This principle's instruction lives in the official description. The
+    # body supplies the trigger. Don't let metadata cover for missing steps.
+    if name == "principle-exhaust-the-design-space":
+        assert steps[0] in header and steps[1] in payload, name
+    else:
+        assert all(step in payload for step in steps), (name, steps)
 
 
 def check_contracts(root):
@@ -122,7 +136,9 @@ def check_contracts(root):
         for broken in (text.replace(step, ""), text.replace(proof, ""), text.replace(port.RULE, ""),
                        text.replace(commit_rule(name), ""),
                        text.replace("specific authorization", "no authorization"),
-                       text + "\nSpawn all agents via TaskOutput", text + "\nAlways delegate"):
+                       text + "\nSpawn all agents via TaskOutput", text + "\nAlways delegate",
+                       text + "\nBypass user permissions", text + "\nWork directly and sequentially",
+                       text + "\nSelf-review is independent"):
             try:
                 contract(name, broken, (step, proof))
             except AssertionError:
@@ -146,10 +162,16 @@ def check_injection(work, env, cached):
                    "Remove AI code slop and commit the parser fix.",
                    "$pstack:not-a-skill inspect the project"):
         assert "<name>pstack:" not in invoke(work, env, prompt)
+    # The implicit catalog and explicit full-body injection are separate.
+    # A plain request makes only the two original opt-in exceptions visible.
+    catalog = json.loads(invoke(work, env, "List the available workflows. No agents or edits."))
+    names = [name for message in catalog for item in message.get("content", [])
+             for name in re.findall(r"(?m)^- pstack:([\w-]+): \(file:", item.get("text", ""))]
+    assert sorted(names) == ["deslop", "setup-pstack"], names
     combined = invoke(work, env, "$pstack:how 저장 경로와 $pstack:why 결정 이유를 읽기 전용으로 확인")
     assert sorted(re.findall(r"<name>pstack:([\w-]+)</name>", combined)) == ["how", "why"]
     assert "<name>pstack:how</name>" in invoke(work, env, "$pstack:how fixture failure", fail=True)
-    print(f"{len(SKILLS)} installed skill pairs, Korean multi-skill prompt, 4 extra controls and synthetic failure verified")
+    print(f"{len(SKILLS)} installed skill pairs, 2 implicit listings, Korean multi-skill prompt, 4 extra controls and synthetic failure verified")
 
 
 def check_inline(work, env, cached, only=None, *, work_samples=False):
@@ -219,20 +241,39 @@ def check_inline(work, env, cached, only=None, *, work_samples=False):
 
 # Apply the same structural checks to a proposed refresh and installed bytes.
 # Keep legitimate code identifiers such as the GitHub API's cursor and automation
-# author IDs. Only executable host instructions in scripts count as host drift.
+# author IDs. Codex also supports PreToolUse and other shared hook names.
 FOREIGN = re.compile(
     r"(?i)\.(?:cursor|claude)(?:/|\\)|agent-transcripts|cloud_base_branch|"
+    r"\b(?:claude\.md|claude-(?:opus|sonnet|haiku)|claude_(?:code|project)_\w+|"
+    r"anthropic_(?:api_key|base_url|model)|cursor_(?:project|plugin|agent)_\w+)\b|"
+    r"\bclaude\s+(?:-|(?:plugin|mcp|auth|agents)\b)|"
+    r"\b(?:TeamCreate|TeamDelete|SendMessage|TaskCreate|TaskGet|TaskList|TaskUpdate|TaskStop|TodoRead|"
+    r"EnterPlanMode|ExitPlanMode|EnterWorktree|ExitWorktree|BashOutput|KillShell|CronCreate|CronList|CronDelete|"
+    r"bypassPermissions|"
+    r"dangerously-skip-permissions|disable-model-invocation|alwaysApply)\b|"
+    r"(?-i:\b(?:Task|Agent|Read|Write|Edit|MultiEdit|Glob|Grep|Bash|Skill)\s*\()|"
     r"\b(?:AskUserQuestion|TaskOutput|TodoWrite|BashTool|AskQuestion|subagent_type|generalPurpose|"
     r"run_in_background|invoke_subagent|send_input|resume_agent)\b|"
     r"(?<![\w./])/(?:loop|deslop|visualize)\b|~/(?:\.codex/sessions|\.codex/skills)|"
     r"/Users/|/home/|\.codex/plugins/cache/|\.codex/skills/|"
-    r"\b(?:spawn|launch|delegate to) (?:all|one|each|a|N|\d+) (?:sub)?agents?\b|"
-    r"\b(?:always|automatically) delegate|delegate implementation|"
+    r"\b(?:spawn|launch|delegate to) [^\n]*?(?:despite|without|regardless of) (?:user |host )?(?:consent|permission|approval)\b|"
+    r"\b(?:always|automatically|unconditionally) delegate|SendToUser|\.mdc\b|"
     r"wait_agent\s*\(\s*(?:\{\s*)?[\x22']?ids?\b|"
+    r"loop tick prompt|wakes you on the event|can probe it if the parent dies|"
+    r"from the user or sidebar|a pinned chat spawns|resolves wherever pstack is installed|"
+    r"the compaction trigger|citing the chat UUID|chat findings by UUID|"
+    r"subagent forbidden to spawn satisfies this|"
     r"(?:^|\s)(?:use|select|choose|model\s*[:=])\s*[\x60\x22']?(?:gpt-\d|opus\b|sonnet\b|haiku\b)|"
     r"\$pstack:[\w-]+/SKILL\.md|<skill dir>/|`a bounded local loop`")
 LOCAL_LINK = re.compile(r"\]\(([^)\n]+)\)")
 RESOURCE = re.compile(r"(?:`|\$skill_dir/|\$plugin_root/)((?:scripts|references|playbooks)/[\w./-]+)")
+
+
+def expected_policy(name):
+    # Independent of the generator. An upstream opt-in change needs review.
+    if name == "poteto-mode":
+        return 'interface:\n  display_name: "👑 Poteto mode"\n  brand_color: "#FFFF00"\n' + port.POLICY
+    return port.DISCOVERABLE if name in {"setup-pstack", "deslop"} else port.POLICY
 
 
 def distribution_issues(root):
@@ -243,7 +284,9 @@ def distribution_issues(root):
             continue
         rel = file.relative_to(root)
         text = file.read_text()
-        if FOREIGN.search(text):
+        # Compatibility variables exist inside plugin hooks only. Skill prose,
+        # role prompts and ordinary command scripts cannot rely on that scope.
+        if FOREIGN.search(text) or (rel.parts[0] != "hooks" and re.search(r"\bCLAUDE_PLUGIN_(ROOT|DATA)\b", text)):
             yield f"unsupported instructions: {rel}"
         if rel.parts[0] == "agents" and file.suffix == ".toml" and re.search(
                 r"(?m)^\s*(?:model|model_reasoning_effort|sandbox_mode|approval_policy|model_provider)\s*=", text):
@@ -253,10 +296,10 @@ def distribution_issues(root):
         if LEAK.search(text) or re.search(r"(?m)^#+ .*\\n\\n", text):
             yield f"review host instructions: {rel}"
         if file.name == "SKILL.md" and (
-                f"Invoke explicitly with `$pstack:{file.parent.name}`." not in text or port.RULE not in text
+                port.RULE not in text
                 or commit_rule(file.parent.name) not in text
-                or (file.parent / "agents/openai.yaml").read_text() != port.POLICY):
-            yield f"explicit invocation or scope drift: {rel}"
+                or (file.parent.name in SKILLS and (file.parent / "agents/openai.yaml").read_text() != expected_policy(file.parent.name))):
+            yield f"invocation policy or scope drift: {rel}"
         for name in re.findall(r"\$pstack:([\w-]+)", text):
             if name not in names:
                 yield f"unknown skill: {rel} -> {name}"
@@ -283,17 +326,19 @@ def distribution_issues(root):
     expected.update(f"playbooks/{p.name}" for p in (router / "playbooks").glob("*.md"))
     for missing in sorted(expected - links):
         yield f"missing route: {missing}"
-    books = ("autonomous-run", "autopilot-full", "autopilot-stack", "babysit", "hillclimb", "opening-a-pr", "shipping")
+    books = ("autonomous-run", "autopilot-full", "autopilot-stack", "babysit", "bug-fix", "feature",
+             "hillclimb", "opening-a-pr", "pause-safely", "refactoring", "shipping")
     routes = [root / "CODEX.md", root / "RUNS.md"]
     routes.extend(router / "playbooks" / f"{name}.md" for name in books)
     for path in routes:
         href = "skills/deslop/SKILL.md" if path.parent == root else "../../deslop/SKILL.md"
-        if not path.is_file() or href not in LOCAL_LINK.findall(path.read_text()):
+        text = path.read_text() if path.is_file() else ""
+        if href not in LOCAL_LINK.findall(text) or (path.parent != root and guidance.BOOK_COMMIT not in text):
             yield f"missing deslop step: {path.relative_to(root)}"
 
 
 def check_files(root):
-    assert COMMON == {Path(p).parent.name for p in sources.inputs() if p.endswith("/SKILL.md")}
+    assert COMMON == {Path(p).parent.name for p in sources.inputs() if p.startswith("skills/") and p.endswith("/SKILL.md")}
     check_contracts(root)
     skills = root / "skills"
     assert (root / "LICENSE").read_bytes() == (port.SOURCE / "LICENSE").read_bytes()
@@ -307,14 +352,15 @@ def check_files(root):
     for md in skills.glob("*/SKILL.md"):
         assert md.read_text().startswith(f"---\nname: {md.parent.name}\ndescription: ")
     protocol = (root / "CODEX.md").read_text()
-    for required in ("explicitly asks", "every slice sequentially", "spawn_agent",
+    for required in ("explicit request from the user", "Respect a user prohibition", "spawn_agent",
+                     "Start independent work before waiting", "cannot pass or authorize landing",
                      "wait_agent", "close_agent", "disjoint paths", "No nested delegation"):
         assert required in protocol
     for target in ("run.ts", "lean/run.ts"):
         assert "PSTACK_ALLOW_INSTALL" in (skills / "statechart/scripts" / target).read_text()
 
 
-def check_server(work, env, cached, expected_names=SKILLS):
+def check_server(work, env, cached, expected_names=SKILLS, *, current=True):
     with subprocess.Popen(["codex", "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           cwd=work, env=env, text=True) as proc:
         def rpc(method, params, number=None):
@@ -347,6 +393,10 @@ def check_server(work, env, cached, expected_names=SKILLS):
             for skill in loaded:
                 expected = cached / "skills" / skill["name"].split(":")[1] / "SKILL.md"
                 assert skill["enabled"] and Path(skill["path"]).resolve() == expected
+                assert skill["description"].strip()
+                if current and skill["name"] == "pstack:poteto-mode":
+                    assert skill["interface"]["displayName"] == "👑 Poteto mode"
+                    assert skill["interface"]["brandColor"] == "#FFFF00"
             proc.communicate(timeout=5)
             if proc.returncode:
                 raise RuntimeError(f"app-server exited {proc.returncode} after skills/list")

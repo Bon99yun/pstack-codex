@@ -9,6 +9,14 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 VENDOR = HERE.parent / "pstack"
 LOCK = HERE / "sources.json"
+KIT = {"cursor-team-kit/LICENSE", "cursor-team-kit/skills/deslop/SKILL.md"}
+AGENTS = {"agents/poteto-agent.md", "agents/comment-sicko.md"}
+# Only the reviewed fork-PR and terminal escaping fixes (including their tests)
+# come from the mirror. A change on either side requires fresh review.
+WATCH = {"skills/poteto-mode/scripts/watch-pr/" + f for f in
+         ("cli.test.ts", "github.test.ts", "github.ts", "render.ts")}
+WATCH_BASE = "00a3d823828ea1c35b08445440f94e1382f2251e9a8958e1db2dcd417a49f9d7"
+WATCH_PATCHED = "1b9cffdc93777537a3695adfc5a010d9f23e783a58a4d5b1518b741b2b1137e8"
 
 
 def validate(files):
@@ -45,12 +53,12 @@ def vendor():
     names = VENDOR_NAMES
     if names is None:
         raw = subprocess.check_output(["git", "-c", "core.fsmonitor=false", "ls-files", "-z",
-                                       "skills", "LICENSE", "plugin.json"], cwd=VENDOR)
-        names = raw.decode().split("\0")[:-1]
+                                       "skills", "agents", "LICENSE", "plugin.json"], cwd=VENDOR)
+        names = raw.decode().split("\0")[:-1] + sorted(KIT)
     validate(names)
     result = {}
     for name in names:
-        p = VENDOR / name
+        p = (VENDOR.parent if name in KIT else VENDOR) / name
         if p.is_symlink() or p.resolve() != p:
             raise ValueError("redirected source")
         result[name] = (p.read_bytes().decode(), bool(p.stat().st_mode & 0o111))
@@ -123,9 +131,24 @@ def snapshots(lock, base):
     return official, ancestor, mirror
 
 
+def project(official, ancestor, mirror):
+    # Still detect overlapping edits. Never import a mirror instruction, policy,
+    # new file or executable into the official workflow by three-way merge.
+    _, conflicts = merge(official, ancestor, mirror)
+    result = official.copy()
+    if {p for p in official if p.startswith(("agents/", "cursor-team-kit/"))} != AGENTS | KIT:
+        conflicts.append("review official agents and Team Kit inputs")
+    if all(checksum({p: files.get(p) for p in WATCH}) == expected
+           for files, expected in ((official, WATCH_BASE), (mirror, WATCH_PATCHED))):
+        result.update({p: mirror[p] for p in WATCH})
+    else:
+        conflicts.append("review changes to watch-pr safeguards")
+    return result, conflicts
+
+
 def inputs(lock=None):
     lock = lock or json.loads(LOCK.read_text())
-    result, conflicts = merge(*snapshots(lock, vendor()))
+    result, conflicts = project(*snapshots(lock, vendor()))
     if conflicts:
         raise ValueError(f"resolve overlapping sources first: {conflicts}")
     return result

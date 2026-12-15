@@ -20,7 +20,7 @@ def require(condition, message):
 def supported():
     info = capabilities()
     require(info["managed"], "incompatible Codex app-server: " + ", ".join(info["issues"]["managed"])
-            + ". Perform slices directly in sequence")
+            + ". Stop affected runs and report missing independent evidence")
     return info
 
 
@@ -277,7 +277,7 @@ def capabilities():
         try:
             info = contract(Path(tmp), flags)
         except (AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError):
-            raise Refusal("invalid Codex protocol schema, work directly in sequence") from None
+            raise Refusal("invalid Codex protocol schema, do not dispatch affected work") from None
     return dict(info, executable=exe, version=version, schema="experimental-v2",
                 version_tested=version == "codex-cli 0.177.4", exec_output_schema="--output-schema" in flags["exec"])
 

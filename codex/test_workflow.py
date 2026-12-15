@@ -597,9 +597,11 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
         self.assertFalse(self.events("start"))
 
     def test_peak_and_recursion(self):
-        self.define(*[task("job" + str(i), "slow") for i in range(4)], task("nested", "nested"), max_parallel=2)
+        self.define(task("job0", "meet"), task("job1", "meet"), task("job2", "slow"), task("job3", "slow"),
+                    task("nested", "nested"), max_parallel=2)
         data = self.execute()
         self.assertEqual(data["counts"], {"succeeded": 5})
+        self.assertEqual({e["task"] for e in self.events("start")[:2]}, {"job0", "job1"})
         live = peak = 0
         for e in self.events():
             live += (e["kind"] == "start") - (e["kind"] == "finish")
