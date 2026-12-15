@@ -2,10 +2,13 @@
 
 import json
 import runpy
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parent / "pstack/scripts"))
 launcher = runpy.run_path(str(Path(__file__).parent / "pstack/scripts/pstack_codex.py"))
 Lifecycle, Bridge, Refused = (launcher[k] for k in ("Lifecycle", "Bridge", "Refused"))
 
@@ -110,6 +113,155 @@ class CloseTests(unittest.IsolatedAsyncioTestCase):
                 self.after, self.notify, self.status = after, notify, status
                 with self.assertRaises(Refused):
                     await self.life.close_agent("parent", "child")
+
+
+class EvidenceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.trace = launcher["Trace"]("parent")
+        self.trace.observe("turn/started", {"threadId": "parent", "turn": {"id": "p"}})
+
+    def call(self, tool, ids, states=None, **fields):
+        item = {"type": "collabAgentToolCall", "tool": tool, "senderThreadId": "parent",
+                "status": "completed", "id": "call-" + tool, "receiverThreadIds": ids,
+                "agentsStates": states or {}, **fields}
+        self.trace.observe("item/completed", {"threadId": "parent", "turnId": "p", "item": item})
+        return item
+
+    def spawn(self, name="a", **fields):
+        self.call("spawnAgent", [name], id="s-" + name)
+        self.trace.metadata(name, {**child(tid=name, path="/root/" + name), "agentRole": "role-" + name, **fields})
+        self.trace.observe("turn/started", {"threadId": name, "turn": {"id": "t-" + name}})
+
+    def finish(self, name="a", text="answer", status="completed"):
+        items = [] if text is None else [{"type": "agentMessage", "id": "final", "text": text}]
+        turn = {"id": "t-" + name, "status": status, "items": items}
+        self.trace.observe("turn/completed", {"threadId": name, "turn": turn})
+
+    def report(self):
+        self.trace.observe("turn/completed", {"threadId": "parent", "turn": {"id": "p", "status": "completed"}})
+        return self.trace.summary()
+
+    def test_two_bound_receipts_and_redacted_replay(self):
+        import pstack_trace
+        tokens = []
+        for name in ("a", "b"):
+            self.spawn(name)
+            self.finish(name, "private-" + name)
+            data = self.trace.deliver(name, "p")
+            self.assertEqual(data["result"], "private-" + name)
+            tokens.append(data["receipt"])
+        self.assertNotEqual(*tokens)
+        for name, token in zip("ba", reversed(tokens)):
+            self.trace.deliver(name, "p", token)
+        self.call("wait", [])
+        result = self.report()
+        self.assertTrue(result["verified"])
+        self.assertFalse(result["all_unloaded"])
+        self.assertIn("empty_wait", result["notes"])
+        saved = json.dumps(self.trace.events)
+        self.assertEqual(result, pstack_trace.replay("parent", json.loads(saved)))
+        for text in ["private-", *tokens]:
+            self.assertNotIn(text, saved)
+
+    def test_derived_answer_or_exchanged_challenges_are_not_receipts(self):
+        for mode in ("answer", "swapped", "empty", "replay", "wrong-turn"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                for name in "ab":
+                    self.spawn(name)
+                    self.finish(name)
+                token = self.trace.deliver("a", "p")["receipt"]
+                self.trace.deliver("b", "p")
+                if mode == "replay":
+                    self.trace.deliver("a", "p", token)
+                with self.assertRaises(ValueError):
+                    self.trace.deliver("b" if mode == "swapped" else "a", "q" if mode == "wrong-turn" else "p",
+                                       {"answer": "answer", "empty": ""}.get(mode, token))
+                self.assertFalse(self.report()["verified"])
+
+    def test_wait_map_and_documented_variant(self):
+        for documented in (False, True):
+            self.setUp()
+            self.spawn()
+            self.finish()
+            state = {"status": "completed", "message": "answer"}
+            if documented:
+                self.call("wait", [], type="collabToolCall", receiverThreadId="a", agentStatus=state)
+            else:
+                self.call("wait", ["a"], {"a": state})
+            self.assertTrue(self.report()["verified"])
+
+    def test_ambiguous_paths_results_or_missing_roles(self):
+        for problem in ("same-path", "same-message", "no-role", "repeat", "conflicting-error"):
+            with self.subTest(problem=problem):
+                self.setUp()
+                self.spawn(agentRole=None if problem == "no-role" else "ledger")
+                self.finish(text="answer")
+                self.spawn("b", source=child("b", path="/root/a" if problem == "same-path" else "/root/b")["source"])
+                second = "answer" if problem == "same-message" else "two"
+                self.finish("b", second)
+                states = {"a": {"status": "completed", "message": "answer"},
+                          "b": {"status": "completed", "message": second}}
+                self.call("wait", ["a", "b"], states)
+                if problem == "repeat":
+                    self.call("wait", ["a", "b"], states, id="again")
+                if problem == "conflicting-error":
+                    self.trace.observe("error", {"threadId": "b", "willRetry": False})
+                self.assertFalse(self.report()["verified"])
+
+    def test_ambiguous_duplicate_unknown_foreign_and_reversed(self):
+        good = {"status": "completed", "message": "answer"}
+        for mode in ("before", "foreign", "unknown", "empty", "sender", "bad", "twice", "conflict",
+                     "duplicate-receiver", "late", "failed", "interrupted", "no-message", "role", "unbound"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.spawn(parentThreadId="other" if mode == "foreign" else "parent")
+                if mode == "before":
+                    self.call("wait", ["a"], {"a": good})
+                if mode == "twice":
+                    self.call("spawnAgent", ["a"], id="another")
+                if mode == "role":
+                    self.trace.metadata("a", dict(child(tid="a"), agentRole="unexpected"))
+                self.finish(status=mode if mode in ("failed", "interrupted") else "completed")
+                if mode == "late":
+                    self.report()
+                if mode == "conflict":
+                    self.finish(text="changed")
+                if mode == "unbound":
+                    self.call("wait", [], type="collabToolCall", receiverThreadId="a", agentStatus="completed")
+                elif mode != "before":
+                    ids = ["a", "a"] if mode == "duplicate-receiver" else ["a"]
+                    status = dict(good, message={"bad": "wrong", "no-message": ""}.get(mode, "answer"))
+                    self.call("wait", ids, {} if mode == "empty" else {"x" if mode == "unknown" else "a": status},
+                              senderThreadId="other" if mode == "sender" else "parent")
+                self.assertFalse(self.report()["verified"])
+
+    def test_deduplicate_repeated_notifications_and_new_turn(self):
+        self.spawn()
+        self.finish()
+        self.finish()
+        item = self.call("wait", ["a"], {"a": {"status": "completed", "message": "answer"}})
+        self.trace.observe("item/completed", {"threadId": "parent", "turnId": "p", "item": item})
+        self.assertEqual(sum(e["op"] == "receipt" for e in self.trace.events), 1)
+        self.trace.observe("turn/started", {"threadId": "a", "turn": {"id": "t2"}})
+        self.assertFalse(self.report()["verified"])
+
+    async def test_page_only_matching_observed_turn(self):
+        self.spawn()
+        self.finish(text=None)
+        response = {"data": [{"id": "t-a", "status": "completed", "itemsView": "full",
+                              "items": [{"type": "agentMessage", "text": "answer"}]}]}
+        page = {"data": [], "nextCursor": "cursor"}
+        for incomplete in ([page, page], [dict(response, nextCursor="next"), response],
+                           [{"data": [dict(response["data"][0], itemsView="summary")]}]):
+            with self.assertRaises(ValueError):
+                await self.trace.history(AsyncMock(side_effect=incomplete), "a")
+        rpc = AsyncMock(side_effect=[page, response])
+        await self.trace.history(rpc, "a")
+        self.assertEqual(rpc.call_args.args[0], "thread/turns/list")
+        self.assertEqual(rpc.call_args.args[1]["cursor"], "cursor")
+        self.assertEqual(self.trace.deliver("a", "p")["result"], "answer")
+        self.assertFalse(self.report()["verified"])  # delivery without an ACK
 
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):

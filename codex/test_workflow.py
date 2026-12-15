@@ -385,6 +385,109 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
         self.assertEqual(baseline, {f: f.read_bytes() for f in folder.iterdir()})
         self.call("agents", "remove")
 
+    def test_priority_dependencies_and_estimate_boundaries(self):
+        self.define(task("low", priority=-5), task("high", priority=99, depends_on=["first"]),
+                    task("first", priority=10), task("peer", priority=10))
+        self.execute()
+        self.assertEqual([e["task"] for e in self.events("start")], ["first", "high", "peer", "low"])
+        for opts in ({"reserve_tokens": True}, {"reserve_tokens": 0}, {"reserve_tokens": 41},
+                     {"reserve_usd_micros": 2}, {"priority": 101}, {"priority": False}):
+            self.define(task("invalid", **opts), budget={"tokens": 40})
+            with self.assertRaises(Refusal):
+                plan_from(self.plan)
+        self.define(task("invalid", reserve_tokens=1))
+        with self.assertRaises(Refusal):
+            plan_from(self.plan)
+
+    def test_budget_exact_fit_and_smallest_fitting_job(self):
+        self.define(task("one", "slow", reserve_tokens=25), task("big", reserve_tokens=26),
+                    task("fits", "slow", reserve_tokens=15), task("next", reserve_tokens=1),
+                    budget={"tokens": 40}, max_parallel=2)
+        data = self.execute(code=1)
+        self.assertEqual(data["counts"], {"succeeded": 2, "blocked": 2})
+        self.assertCountEqual([e["task"] for e in self.events("start")], ["one", "fits"])
+        self.assertEqual(data["usage"]["tokens"], 40)
+        self.assertEqual(data["usage"]["reserved"], {"tokens": 0})
+        for key in ("one", "fits"):
+            self.assertEqual(data["tasks"][key]["attempts"][0]["settlement"], "settled")
+        self.execute(code=1, action="resume")
+        self.assertEqual(len(self.events("start")), 2)
+
+    def test_budget_overrun_retains_actual_and_stops(self):
+        self.define(task("one", reserve_tokens=10), task("next", reserve_tokens=1), budget={"tokens": 15})
+        for action in ("run", "resume"):
+            data = self.execute(code=1, action=action)
+            self.assertEqual(data["usage"]["tokens"], 20)
+            self.assertEqual(data["usage"]["over_budget"], {"tokens": 5})
+            self.assertFalse(data["tasks"]["next"]["attempts"])
+        self.assertEqual(len(self.events("start")), 1)
+
+    def test_final_usage_required_for_budget_success(self):
+        for name, outcome, bound, code in (("exact", "pass", 20, 0), ("excess", "pass", 19, 1),
+                                            ("missing", "unknown", 25, 1)):
+            self.define(task(name, outcome), budget={"tokens": bound}, id=name)
+            for action in ("run", "resume"):
+                result = self.execute(action=action, code=code)
+                self.assertEqual(result["ok"], not code)
+                self.assertEqual(result["counts"], {"succeeded": 1})
+
+    def test_budget_insufficient_for_retry(self):
+        self.define(task("flaky", "flaky", retries=1, idempotent=True, reserve_tokens=22),
+                    budget={"tokens": 41})
+        for action in ("run", "resume"):
+            data = self.execute(code=1, action=action)
+            self.assertEqual(data["usage"]["tokens"], 20)
+            self.assertEqual(data["usage"]["remaining"]["tokens"], 21)
+            self.assertIn("insufficient", data["tasks"]["flaky"]["handoff"])
+        self.assertEqual(len(self.events("start")), 1)
+
+    def test_budget_crash_before_request(self):
+        self.crash_budget(False)
+
+    def test_budget_crash_after_request(self):
+        self.crash_budget(True)
+
+    def test_budget_cancel_before_request(self):
+        self.crash_budget(False, cancel=True)
+
+    def test_budget_cancel_partial_usage(self):
+        self.crash_budget(True, cancel=True)
+
+    def crash_budget(self, submitted, cancel=False):
+        self.define(task("read", "pass", retries=1, idempotent=True, reserve_tokens=30),
+                    task("next", reserve_tokens=20), budget={"tokens": 50})
+        self.env["FAKE_MODE"] = ("partial-hold" if cancel else "dispatched-hold") if submitted else "reserved-hold"
+        proc = self.background()
+        event = self.wait_event("held")
+        active = self.call("status", "test", code=1)
+        attempt = active["tasks"]["read"]["attempts"][0]
+        self.assertEqual(attempt["submitted"], submitted)
+        self.assertEqual(attempt["reservation"]["tokens"], 30)
+        self.assertEqual(active["usage"]["remaining"]["tokens"], 20)
+        if cancel:
+            self.call("cancel", "test")
+        else:
+            proc.kill()
+        proc.communicate(timeout=12)
+        self.gone(event["pid"])
+        del self.env["FAKE_MODE"]
+        data = self.call("status", "test", code=1)
+        attempt = data["tasks"]["read"]["attempts"][0]
+        self.assertEqual(attempt["settlement"], "unknown" if submitted else "released")
+        self.assertEqual(data["usage"]["reserved"]["tokens"], (10 if cancel else 30) if submitted else 0)
+        self.assertEqual(data["usage"]["remaining"]["tokens"], None if submitted else 50)
+        for _ in range(2):
+            result = self.execute("--retry-interrupted", action="resume", code=1 if submitted else 0)
+            if submitted:
+                self.assertEqual(result["usage"]["unknown_attempts"], 1)
+                self.assertIsNone(result["usage"]["remaining"]["tokens"])
+                self.assertEqual(result["tasks"]["read"]["status"], "cancelled" if cancel else "interrupted")
+                self.assertFalse(result["tasks"]["next"]["attempts"])
+                self.assertEqual(len(self.events("start")), 1)
+            else:
+                self.assertEqual(result["usage"]["tokens"], 40)
+                self.assertEqual(len(self.events("start")), 2)
+
     def test_unknown_cost_route_and_parallel_budget(self):
         self.define(task("a"), prices={"other": {"input": 1, "cached": 1, "output": 1}},
                     budget={"usd_micros": 10})
@@ -393,7 +496,7 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
         result = self.execute(code=1)
         self.assertFalse(result["tasks"]["c"]["attempts"])
         self.assertGreaterEqual(result["usage"]["observed_tokens"], 20)
-        self.assertLessEqual(len(self.events("start")), 2)
+        self.assertEqual(len(self.events("start")), 1)
 
     def test_budget_across_retries(self):
         prices = {"default": {"input": 2000000, "cached": 500000, "output": 3000000}}
@@ -969,6 +1072,29 @@ os.execv(git, [git, *sys.argv[1:]])
         self.assertFalse((fresh / ".codex/agents").exists())
         self.assertEqual(len(self.call("agents", "install", cwd=fresh)["installed"]), 7)
         self.assertEqual(len(self.call("agents", "remove", cwd=fresh)["removed"]), 7)
+
+    def test_feature_contracts_and_unseen_versions(self):
+        self.define(task("one"))
+        for mode in ("future", "extra", "no-history"):
+            env = dict(self.env, FAKE_MODE=mode)
+            info = self.call("doctor", env=env)
+            self.assertEqual(info["version_tested"], mode != "future")
+            self.assertEqual(info["history"], mode != "no-history")
+            self.assertTrue(info["native_trace"] and info["managed"])
+        for mode, issue in (("bad-type", "ephemeral"), ("new-required", "new_required_input"), ("old", "outputSchema")):
+            env = dict(self.env, FAKE_MODE=mode)
+            info = self.call("doctor", code=1, env=env)
+            self.assertFalse(info["managed"])
+            self.assertIn(issue, self.execute(code=2, env=env))
+        env = dict(self.env, FAKE_MODE="bad-collab")
+        info = self.call("doctor", code=1, env=env)
+        self.assertTrue(info["managed"] and info["close_agent"])
+        self.assertFalse(info["native_trace"])
+        self.assertIn("agentsStates", self.call("--trace", "--exec", "fixture", code=2, env=env))
+        self.define(task("one"), budget={"tokens": 100})
+        self.assertIn("usage notifications", self.execute(code=2, env=dict(self.env, FAKE_MODE="no-usage")))
+        self.assertFalse(self.events("start"))
+        self.assertTrue(self.execute(env=dict(self.env, FAKE_MODE="future"))["ok"])
 
     def test_cli_errors_discard_valid_looking_output(self):
         self.define(task("first"))

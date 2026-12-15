@@ -10,6 +10,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from pstack_capacity import sample
 from pstack_contract import (
     PLUGIN,
     ROLES,
@@ -46,7 +47,14 @@ from pstack_rpc import (
     server,
     validate_route,
 )
-from pstack_usage import observe, totals, usage_report
+from pstack_usage import (
+    observe,
+    reservation_for,
+    settlement,
+    totals,
+    usage_report,
+    validate_ledger,
+)
 
 
 def location(root, name, create=False, check_new=False):
@@ -73,7 +81,8 @@ def new_state(owner, plan):
     for task in plan["tasks"]:
         rows[task["id"]] = {"id": task["id"], "role": task["role"], "write_paths": task["write_paths"],
                             "route": task_route(plan, task), "status": "pending", "attempts": [],
-                            "depends_on": task["depends_on"], "combined": task.get("combined", False)}
+                            "depends_on": task["depends_on"], "combined": task.get("combined", False),
+                            **{k: task[k] for k in ("reserve_tokens", "reserve_usd_micros", "priority") if k in task}}
     return {"format": 2, "version": PLUGIN["version"], "id": plan["id"], "owner": owner, "tasks": rows,
             "plan_sha256": digest(encode(plan)), "active": None, "max_parallel": plan["max_parallel"],
             "budget": plan["budget"], "integration": plan.get("integration"), "history": []}
@@ -94,6 +103,7 @@ def load(root, folder, plan=None):
             and state["version"] in FORMAT2 and state["id"] == folder.name,
             "wrong checkpoint format, version or run id. For supported old runs use migrate PLAN")
     verify_import(folder, state)
+    validate_ledger(state)
     current = identity(root)
     require(all(state["owner"][k] == current[k] for k in ("root", "git_dir", "inode", "uid")),
             "checkpoint owner or checkout mismatch")
@@ -134,17 +144,25 @@ def report(folder, state):
         if not active and row["status"] == "running":
             shown.update(status="interrupted", handoff="review interrupted attempt before resuming")
             shown["attempts"] = [*row["attempts"][:-1], dict(row["attempts"][-1], status="interrupted")]
+        shown["attempts"] = [dict(a, settlement=settlement(a)) for a in shown["attempts"]]
         shown["usage"] = totals(shown["attempts"], {})
         rows[key] = shown
     usage = usage_report({**state, "tasks": rows})
     bundle = dict(state.get("bundle", {}))
     if not active and bundle.get("status") in ("testing", "assembling"):
         bundle.update(status="interrupted", handoff="inspect retained integration artifacts")
+    if not active and not usage["stop"]:
+        for row in rows.values():
+            if row["status"] == "pending" and reservation_for(row, usage) is None:
+                row.update(status="blocked", handoff="insufficient remaining budget for this reservation")
     explain(rows, usage["stop"], bundle)
     counts = Counter(row["status"] for row in rows.values())
+    charged = {"tokens": usage["tokens"], "usd_micros": usage["estimated_usd_micros"]}
+    within_budget = all(charged[key] is not None and charged[key] <= bound
+                        for key, bound in state.get("budget", {}).items())
     return {**state, "active": active, "folder": str(folder), "counts": dict(counts), "tasks": rows,
             "usage": usage, "bundle": bundle,
-            "ok": counts["succeeded"] == len(rows) and not active and not state.get("unreaped")
+            "ok": counts["succeeded"] == len(rows) and within_budget and not active and not state.get("unreaped")
             and (state.get("integration") is None or bundle.get("status") == "succeeded")
             and bundle.get("transfer") != "applying"
             and not any(r.get("transfer") == "applying" for r in rows.values())}
@@ -229,13 +247,15 @@ class Run:
                     "test approval must match the pending bundle digest")
         if bundle.get("status") in ("assembling", "testing"):
             bundle.update(status="interrupted", handoff="inspect retained integration artifacts")
-        pending_paths = []
-        for task in self.plan["tasks"]:
-            row = self.state["tasks"][task["id"]]
+        for row in self.rows.values():
             if row["status"] == "running":
                 row["attempts"][-1]["status"] = "interrupted"
                 row.update(status="interrupted", handoff="review prior execution and any retained files")
-            if (self.retry_interrupted and row["status"] in ("interrupted", "cancelled")
+        retry_allowed = self.retry_interrupted and not usage_report(self.state)["stop"]
+        pending_paths = []
+        for task in self.plan["tasks"]:
+            row = self.rows[task["id"]]
+            if (retry_allowed and row["status"] in ("interrupted", "cancelled")
                     and task["idempotent"] and self.attempt_count(row) <= task["retries"]):
                 row["status"] = "pending"
             if row["status"] == "pending":
@@ -306,23 +326,41 @@ class Run:
     def attempt_count(self, row):
         return sum(a.get("revision", 0) == row.get("revision", 0) for a in row["attempts"])
 
+    def ready(self, task, combined, busy):
+        key = task["id"]
+        row = self.rows[key]
+        return (row["combined"] == combined and row["status"] == "pending" and key not in busy
+                and (not row.get("feedback") or self.allow_repair)
+                and all(self.rows[n]["status"] == "succeeded" for n in task["depends_on"]))
+
     async def phase(self, combined):
-        # Only admit a node after each direct dependency has a validated PASS.
+        # Static permission and host limits were validated before this point.
+        # At runtime only lower the bound, and never cancel existing jobs to do so.
+        limit = self.plan["max_parallel"]
+        ordered = sorted(self.tasks.values(), key=lambda t: -t.get("priority", 0))
         running = {}
         try:
             while True:
-                for key, task in self.tasks.items():
-                    if len(running) >= self.plan["max_parallel"] or not self.admitted():
-                        break
-                    row = self.rows[key]
-                    if (row["combined"] == combined and row["status"] == "pending"
-                            and key not in running.values()
-                            and (not row.get("feedback") or self.allow_repair)
-                            and all(self.rows[n]["status"] == "succeeded" for n in task["depends_on"])):
-                        running[asyncio.create_task(self.consume(task, row))] = key
+                candidates = [t for t in ordered if self.ready(t, combined, running.values())]
+                refresh = candidates and len(running) < limit and self.admitted()
+                if refresh:
+                    slots, reason = await asyncio.to_thread(sample, limit, len(running))
+                    for task in candidates:
+                        if len(running) >= min(limit, slots) or not self.admitted():
+                            break
+                        key = task["id"]
+                        row = self.rows[key]
+                        decision = {"priority": task.get("priority", 0), "slots": slots,
+                                    "bound": reason, "busy": len(running)}
+                        require(self.attempt_count(row) <= task["retries"], "attempt budget exhausted")
+                        attempt = self.reserve(task, row, decision)
+                        if attempt is not None:
+                            running[asyncio.create_task(self.consume(task, row, attempt))] = key
                 if not running:
                     return
-                done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
+                # A slow first task must not prevent recovery while slots are idle.
+                done, _ = await asyncio.wait(running, timeout=0.4 if refresh and len(running) < limit else None,
+                                             return_when=asyncio.FIRST_COMPLETED)
                 for job in done:
                     del running[job]
                     job.result()
@@ -330,12 +368,33 @@ class Run:
             for job in running:
                 job.cancel()
             await asyncio.gather(*running, return_exceptions=True)
+            for key in running.values():
+                # A task can be cancelled between create_task and entering its try/finally.
+                row = self.rows[key]
+                if row["status"] == "running":
+                    row.update(status="cancelled", handoff="cancelled before launch")
+                    row["attempts"][-1].update(status="cancelled", ended=int(time.time()))
+                    self.persist()
 
-    async def consume(self, task, row):
-        while self.admitted():
-            require(self.attempt_count(row) <= task["retries"], "attempt budget exhausted")
-            if not await self.attempt(task, row) or row["status"] != "pending":
-                break
+    def reserve(self, task, row, decision):
+        # The repository/run locks exclude other writers. No await separates the
+        # balance check, the atomic checkpoint and the next admission decision.
+        hold = reservation_for(task, usage_report(self.state))
+        if hold is None:
+            return None
+        attempt = {"started": int(time.time()), "status": "running", "revision": row.get("revision", 0),
+                   "admission": decision, "reservation": hold, "submitted": False,
+                   "usage": None, "estimated_usd_micros": None}
+        row["attempts"].append(attempt)
+        row["status"] = "running"
+        row.pop("handoff", None)
+        self.persist()
+        return attempt
+
+    async def consume(self, task, row, attempt):
+        if await self.attempt(task, row, attempt) and row["status"] == "pending":
+            # Return to the admission loop for every retry, including pressure
+            # changes while this worker was active.
             await asyncio.sleep(0.2 * self.attempt_count(row))
 
     async def drive(self):
@@ -430,13 +489,7 @@ class Run:
         self.persist()  # obsolete evidence cannot authorize an apply, even across a crash
         return True
 
-    async def attempt(self, task, row):
-        attempt = {"started": int(time.time()), "status": "running", "revision": row.get("revision", 0)}
-        attempt.update(usage=None, estimated_usd_micros=None)
-        row["attempts"].append(attempt)
-        row["status"] = "running"
-        row.pop("handoff", None)
-        self.persist()  # before any worktree creation or worker launch
+    async def attempt(self, task, row, attempt):
         retry = False
         try:
             require(await git_step(identity, self.root) == self.state["owner"], "base changed during execution")
@@ -520,4 +573,8 @@ class Run:
 
             require(self.admitted(), "budget closed before turn")
             prompt = worker_prompt(task, self.state["owner"]["base"], self.rows, row)
+            # From here through an unconfirmed transport failure the worker may
+            # have been billed. Commit this uncertainty before sending turn/start.
+            attempt["submitted"] = True
+            self.persist()
             return await rpc.turn(tid, prompt, record, usage)

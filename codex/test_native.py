@@ -22,6 +22,7 @@ from verify import (
     COMMON,
     LOCAL_LINK,
     PLUGIN,
+    SKILLS,
     capture,
     check_injection,
     check_server,
@@ -89,7 +90,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.10"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.11"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -100,11 +101,12 @@ class Project:
         print("installed and discovered", installed["version"], flush=True)
 
     def previous(self, folder):
-        # Keep the .7 role upgrade and exercise an in-place .10 plugin update.
+        # Keep the old role and plugin paths, including the last public build.
         source = folder / "market"
         source.mkdir()
         for version, revision in ((7, "75507798e71046d609abfc3b1e026edbcfbdc2ac"),
-                                  (10, "1fca0a34c9d84c60d8255e54cf8e6c07bfcb34d3")):
+                                  (10, "1fca0a34c9d84c60d8255e54cf8e6c07bfcb34d3"),
+                                  (11, "66379cc0ea32e6ea7a5115e74da4ba59351e5947")):
             archive = subprocess.check_output(
                 ["git", "archive", revision, ".agents/plugins/marketplace.json", "codex/pstack"],
                 cwd=port.HERE.parent, env=self.env)
@@ -114,8 +116,9 @@ class Project:
             old = json.loads(self.run("codex", "plugin", "add", PLUGIN, "--json"))
             old_path = Path(old["installedPath"]).resolve()
             assert old["version"] == f"0.15.51-codex.{version}" and old_path.is_relative_to(self.codex)
-            check_server(self.root, self.env, old_path, COMMON)
-            assert "<name>pstack:deslop</name>" not in invoke(self.root, self.env, "$pstack:deslop review only")
+            check_server(self.root, self.env, old_path, SKILLS if version >= 11 else COMMON)
+            payload = invoke(self.root, self.env, "$pstack:deslop review only")
+            assert ("<name>pstack:deslop</name>" in payload) == (version >= 11)
             self.run(sys.executable, old_path / "scripts/pstack_codex.py", "agents",
                      "install" if version == 7 else "update")
             if version == 7:
@@ -123,7 +126,7 @@ class Project:
                 assert not old_path.exists()
             shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
-        print("isolated .7 and .10 discovery passed, refreshing the local marketplace in place", flush=True)
+        print("isolated .7, .10 and .11 discovery passed, refreshing the local marketplace in place", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -233,6 +236,105 @@ def check_native_child(project, route=None):
           "explicit route" if route else "inheritance", "and confirmed close_agent passed", flush=True)
 
 
+def check_traces(project):
+    """Only a real child request gets a fresh, unpredictable value. No challenge enters the log."""
+    import hashlib
+    import secrets
+
+    roles = {"ledger": ("pstack-explorer", "Trace one real input from the public entry point"),
+             "audit": ("pstack-verifier", "Verify the claimed outcome using authorized read-only checks")}
+    def scenario(failure):
+        tasks = ["ledger"] if failure else list(roles)
+        labels, received, requests = {}, [], []
+        completed = threading.Event()
+
+        def respond(body):
+            payload = json.dumps(body["input"])
+            for name, (_, marker) in roles.items():
+                if marker in payload:
+                    if failure and name in labels:
+                        return None
+                    assert name not in labels
+                    labels[name] = secrets.token_hex(20)
+                    if len(labels) == len(tasks):
+                        completed.set()
+                    return None if failure else labels[name]
+            requests.append(body)
+            i = len(requests)
+            if i <= len(tasks):
+                name = tasks[i - 1]
+                args = {"task_name": name, "agent_type": roles[name][0], "fork_turns": "none",
+                            "message": "Return the one-time value without any other action."}
+                return {"type": "function_call", "namespace": "collaboration", "name": "spawn_agent",
+                        "id": f"f{i}", "call_id": f"call{i}", "arguments": json.dumps(args)}
+            if i == len(tasks) + 1:
+                assert completed.wait(12)
+                return {"type": "function_call", "namespace": "collaboration", "name": "list_agents",
+                        "id": f"f{i}", "call_id": f"call{i}", "arguments": "{}"}
+            if i == len(tasks) + 2:
+                # A wait can be empty even after both completions. Never use it as a result.
+                return {"type": "function_call", "namespace": "collaboration", "name": "wait_agent",
+                        "id": f"f{i}", "call_id": f"call{i}", "arguments": '{"timeout_ms":10000}'}
+            index = i - len(tasks) - 3
+            if index >= 2 * len(tasks):
+                return "fixture"
+            target = "/root/" + tasks[index // 2]
+            if index % 2:
+                return close_tool(i, target)
+            # Keep the nonce and result in Code Mode memory. Return only the ACK.
+            code = f"""
+const target = {json.dumps(target)};
+const delivery = await tools.pstack__collect_result({{target}});
+const body = JSON.parse(delivery);
+if (body.receipt) {{
+  const ack = await tools.pstack__ack_result({{target, receipt:body.receipt}});
+  text(JSON.parse(ack).received);
+}}
+"""
+            received.append(target)
+            return {"type": "custom_tool_call", "namespace": "functions", "name": "exec",
+                    "id": f"f{i}", "call_id": f"call{i}", "input": code}
+
+        with capture(respond) as (_, number):
+            project.config.write_text('features.unbounded_connection_retries = false\n' + provider(project, number)
+                                      .replace('wire_api = "responses"', 'wire_api = "responses"\nstream_max_retries = 0'))
+            path = project.root.parent / "trace.jsonl"
+            options = ["--trace-file", str(path)] if not failure else ["--trace"]
+            result = subprocess.run([sys.executable, project.entry, "--exec", *options,
+                                     "Run the synthetic direct-child receipt fixture and release each idle child."],
+                                    cwd=project.root, env=project.env, text=True, timeout=65,
+                                    stdin=subprocess.DEVNULL, capture_output=True, check=True)
+        project.config.write_text(project.trusted)
+        trace = result.stderr if failure else path.read_text()
+        log, = [json.loads(line) for line in trace.splitlines() if line.startswith('{"event": "native_summary"')]
+        if not failure:
+            assert path.stat().st_mode & 0o077 == 0
+            replay = subprocess.run([sys.executable, project.entry.with_name("pstack_trace.py")],
+                                    input=trace, text=True, cwd=project.root, env=project.env, timeout=5,
+                                    capture_output=True, check=True)
+            assert json.loads(replay.stdout) == {k: v for k, v in log.items() if k not in ("event", "facts")}
+            project.run(sys.executable, project.entry, "--exec", *options, "refuse existing file", code=2)
+            assert path.read_text() == trace
+        assert len(labels) == len(tasks) == len(log["children"]) == len(received)
+        assert all(token not in trace and token not in result.stderr for token in labels.values())
+        assert log["all_unloaded"] and log["verified"] == (not failure)
+        assert len({c["id"] for c in log["children"]}) == len(tasks)
+        for row in log["children"]:
+            name = row["path"].split("/")[-1]
+            assert row["role"] == roles[name][0] and row["linked"] and row["closed"] and row["unloaded"]
+            if failure:
+                assert row["status"] == "failed" and not row["receipt"]
+            else:
+                assert row["receipt"] == "acknowledged_delivery" and row["status"] == "completed"
+                assert row["result_sha256"] == hashlib.sha256(labels[name].encode()).hexdigest()
+        print("native failed child" if failure else "native pair with independent receipts",
+              "and confirmed release passed", flush=True)
+
+
+    scenario(False)
+    scenario(True)
+
+
 def check_interrupt(project):
     started, release = threading.Event(), threading.Event()
     calls = []
@@ -266,11 +368,15 @@ def check_interrupt(project):
     with capture(respond) as (_, number):
         project.config.write_text(provider(project, number))
         try:
-            subprocess.run([sys.executable, project.entry, "--exec", "--trace",
+            result = subprocess.run([sys.executable, project.entry, "--exec", "--trace",
                             "Delegate to pstack-explorer, interrupt, check and release it."],
                            cwd=project.root, env=project.env, text=True, timeout=45,
                            stdin=subprocess.DEVNULL, capture_output=True, check=True)
             assert started.is_set()
+            log, = [json.loads(line) for line in result.stderr.splitlines()
+                    if line.startswith('{"event": "native_summary"')]
+            assert not log["verified"] and log["all_unloaded"]
+            assert log["children"][0]["status"] == "interrupted" and not log["children"][0]["receipt"]
             outputs = [json.loads(item["output"]) for item in calls[-1]["input"]
                        if item["type"] == "function_call_output"]
             assert outputs[0]["task_name"] == "/root/stop"
@@ -445,6 +551,7 @@ exec "$REAL_CODEX" "$@"
         assert marker in loaded and marker not in before, name
     check_native_child(project)
     check_interrupt(project)
+    check_traces(project)
     model, efforts = next((name, modes) for name, modes in current["models"].items()
                           if name != current["model"] and modes)
     route = {"model": model, "effort": efforts[0]}
@@ -714,7 +821,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7 and .10 releases")
+    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10 and .11 releases")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

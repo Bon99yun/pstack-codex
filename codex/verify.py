@@ -136,6 +136,8 @@ def check_injection(work, env, cached):
         assert re.findall(r"<name>pstack:([\w-]+)</name>", payload) == [name], name
         record = (cached / "skills" / name / "SKILL.md").read_text()
         assert json.dumps(record.strip(), ensure_ascii=False)[1:-1] in payload, name
+        control = invoke(work, env, f"{prompt}. No agents. Read only.")
+        assert "<name>pstack:" not in control and json.dumps(record.strip(), ensure_ascii=False)[1:-1] not in control, name
         expected_path = cached / "skills" / name / "SKILL.md"
         assert f"<path>{expected_path}</path>" in payload, name
         assert 'permission_profile' in payload and ':root' in payload and ':workspace' not in payload
@@ -147,7 +149,37 @@ def check_injection(work, env, cached):
     combined = invoke(work, env, "$pstack:how 저장 경로와 $pstack:why 결정 이유를 읽기 전용으로 확인")
     assert sorted(re.findall(r"<name>pstack:([\w-]+)</name>", combined)) == ["how", "why"]
     assert "<name>pstack:how</name>" in invoke(work, env, "$pstack:how fixture failure", fail=True)
-    print(f"{len(SKILLS)} explicit workflows, Korean multi-skill prompt, 4 no-injection controls and synthetic failure verified")
+    print(f"{len(SKILLS)} installed skill pairs, Korean multi-skill prompt, 4 extra controls and synthetic failure verified")
+
+
+def check_inline(work, env, cached, only=None):
+    """Observe the literal paired input at a local Responses endpoint, even with the plugin installed."""
+    import live
+    import paired_eval
+
+    _, jobs = paired_eval.design("loopback", only=only)
+    context = {}
+    with capture() as (requests, number):
+        args = [*paired_eval.command()[:-1],
+                "-c", 'model_provider="fixture"', "-c", 'model_providers.fixture.name="Fixture"',
+                "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{number}/v1"',
+                "-c", 'model_providers.fixture.wire_api="responses"', "-"]
+        for info, prompt, _ in jobs:
+            result = subprocess.run(args, input=prompt, cwd=work, env=env, timeout=25, text=True,
+                                    capture_output=True, check=False)
+            assert result.returncode == 0 and len(requests) == 1, info["name"]
+            request = requests.pop()
+            assert request["model"] == live.MODEL and request["reasoning"]["effort"] == "low"
+            messages = request["input"]
+            assert messages[-1]["role"] == "user" and messages[-1]["content"][0]["text"] == prompt
+            text = "\n".join(x.get("text", "") for message in messages for x in message.get("content", []))
+            body = (cached / "skills" / info["name"] / "SKILL.md").read_text()
+            assert "<name>pstack:" not in text and "<name>skill-creator</name>" not in text
+            assert "`sandbox_mode` is `read-only`" in text
+            assert text.count(body) == int(info["arm"] == "with"), info["name"]
+            common = [{k: v for k, v in m.items() if k != "id"} for m in messages[:-1]]
+            assert common == context.setdefault(info["name"], common), info["name"]
+    print(f"{len(jobs)} paired inline CLI requests verified independently at the loopback endpoint")
 
 
 
@@ -386,6 +418,7 @@ def smoke(source, ref):
         port.build(cached, check=True)
         check_server(work, env, cached)
         check_injection(work, env, cached)
+        check_inline(work, env, cached)
         check_commands(work, env, cached)
         cli("remove", PLUGIN)
         cli("marketplace", "remove", "pstack-codex")

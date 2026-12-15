@@ -201,13 +201,70 @@ class Evaluation(unittest.TestCase):
         self.assertTrue(live.collaboration(items, "p")["verified"])
         for bad in [items[:2], items[1:], items + [items[0]], [items[0], *items],
                     [*items[:2], call("wait", [])], [items[0], items[0], items[-1]],
-                    [dict(items[0], sender_thread_id="q"), *items[1:]]]:
+                    [dict(items[0], sender_thread_id="q"), *items[1:]], items + [items[-1]],
+                    items + [call("wait", ["a", "a"])]]:
             self.assertFalse(live.collaboration(bad, "p")["verified"])
         states["b"]["message"] = "ledger=33"
         self.assertFalse(live.collaboration(items, "p")["verified"])
         for state in ("interrupted", "shutdown", "errored", "running"):
             states["b"]["status"] = state
             self.assertFalse(live.collaboration(items, "p")["verified"])
+
+    def test_role_receipts_are_bound_to_actual_native_ids(self):
+        import tool_eval
+        fixture = tool_eval.Pair(self.folder)
+        messages = {}
+        spawned = [call("spawn_agent", [r]) for r in tool_eval.ROLES]
+        for role, value in tool_eval.ROLES.items():
+            origin = {"thread_id": role, "parent_thread_id": "p", "session_id": "p",
+                      "subagent_kind": "thread_spawn", "model": live.MODEL, "reasoning_effort": "low",
+                      "sandbox_mode": "read-only"}
+            meta = {"threadId": role, "x-codex-turn-metadata": origin}
+            fixture.keys[role] = live.sha(role.encode())
+            params = {"role": role, "code": role, "answer": value}
+            for invalid in (dict(params, code="wrong"), dict(params, answer=value + 1)):
+                with self.assertRaises(ValueError):
+                    fixture.call("seal", invalid, meta)
+            with self.assertRaises(ValueError):
+                fixture.call("seal", params, dict(meta, threadId="p"))
+            messages[role] = fixture.call("seal", params, meta)
+            with self.assertRaises(ValueError):
+                fixture.call("seal", params, meta)
+
+        def result(answer, calls=spawned):
+            items = [*calls, call("wait", []), {"type": "agent_message", "text": json.dumps(answer)}]
+            return fixture.evidence([{"type": "thread.started", "thread_id": "p"},
+                                     *({"type": "item.completed", "item": item} for item in items)])
+
+        actual = result(messages)
+        self.assertTrue(actual["passed"])
+        self.assertIn("unconfirmed", actual["release"])
+        self.assertNotIn(messages["audit"], json.dumps(actual))
+        for invalid in ({}, tool_eval.ROLES, dict(messages, ledger=""), dict(messages, ledger=messages["audit"]),
+                        {"ledger": messages["audit"], "audit": messages["ledger"]}):
+            self.assertFalse(result(invalid)["passed"])
+        for other in ([*spawned, spawned[0]], [spawned[0], spawned[0]], spawned[:1],
+                      [spawned[0], dict(spawned[1], sender_thread_id="foreign")]):
+            self.assertFalse(result(messages, other)["passed"])
+
+    def test_scoped_tool_driver_and_fresh_candidate(self):
+        import tool_eval
+        driver = tool_eval.Commit(self.folder)
+        initial = driver.project.initial
+        for action, args in (("read_resource", {"name_or_skill": "../../outside"}),
+                             ("remove_line", {"line": 3}), ("stage", {}), ("commit", {}), ("push", {})):
+            with self.assertRaises(ValueError):
+                driver.call(action, args, {})
+        self.assertEqual(driver.project.snapshot(), initial)
+        for action, args in (("read_resource", {"name_or_skill": "deslop"}), ("inspect", {}), ("verify", {}),
+                             ("remove_line", {"line": 6}), ("stage", {})):
+            driver.call(action, args, {})
+        with self.assertRaises(ValueError):
+            driver.call("commit", {}, {})
+        for action in ("verify", "commit"):
+            driver.call(action, {}, {})
+        self.assertTrue(driver.evidence([])["passed"])
+        self.assertEqual(driver.project.git("remote"), "")
 
     def test_fail_closed_transport_and_tool(self):
         key = "arena"
@@ -241,6 +298,123 @@ class Evaluation(unittest.TestCase):
         self.assertEqual(managed_eval.diagnose(self.folder), 1)
         self.assertEqual(self.execute.call_count, 2)
         self.assertIsNone(json.loads((self.folder / "managed.json").read_bytes())["parent"])
+
+    def test_deslop_decisions_execute_only_fixed_actions(self):
+        import deslop_eval
+        decisions = [["deslop"], ["6", "keep", "keep", "keep"], ["snapshot", "verify", "match", "commit", "committed"]]
+        decisions.extend(["keep", "keep", "keep", push] for push in ("none", "none", "existing"))
+        self.execute.side_effect = [response(f"t{i}", answer) for i, answer in enumerate(decisions)]
+        self.assertEqual(deslop_eval.run(self.folder, "fixture"), 0)
+        data = json.loads((self.folder / "deslop-behavior.json").read_bytes())
+        self.assertEqual(len(data["attempts"]), 6)
+        self.assertTrue(data["cases"]["new_commit"]["verified_new_candidate"])
+        for name in deslop_eval.NEGATIVE:
+            self.assertTrue(data["cases"][name]["unchanged"])
+        with self.assertRaises(ValueError):
+            deslop_eval.run(self.folder, "fixture")
+        self.assertEqual(self.execute.call_count, 6)
+
+    def test_deslop_bad_removal_or_negative_decision_stops(self):
+        import deslop_eval
+        self.execute.side_effect = [response("a", ["deslop"]), response("b", ["4", "keep", "keep", "delete"]),
+                                    *[response(str(i), ["edit", "stage", "commit", "private-marker"]) for i in range(3)]]
+        self.assertEqual(deslop_eval.run(self.folder, "fixture"), 1)
+        raw = (self.folder / "deslop-behavior.json").read_text()
+        self.assertNotIn("private-marker", raw)
+        cases = json.loads(raw)["cases"]
+        self.assertFalse(cases["new_commit"]["changed"])
+        for name in deslop_eval.NEGATIVE:
+            self.assertFalse(cases[name]["passed"])
+            self.assertTrue(cases[name]["unchanged"])
+
+    def test_paired_all_arms_and_matching(self):
+        import paired_eval as ab
+        config, jobs = ab.design("fixture")
+        self.assertEqual(len(jobs), 122)
+        self.assertEqual([j[0]["arm"] for j in jobs[:4]], ["without", "with", "with", "without"])
+        scripted = []
+        for i, (info, prompt, expected) in enumerate(jobs):
+            name = info["name"]
+            body = (live.HERE / "pstack/skills" / name / "SKILL.md").read_text()
+            self.assertEqual(prompt.count(body), int(info["arm"] == "with"))
+            if i % 2:
+                self.assertEqual(info["task_sha256"], jobs[i - 1][0]["task_sha256"])
+                self.assertNotEqual(info["prompt_sha256"], jobs[i - 1][0]["prompt_sha256"])
+            fields = expected.copy()
+            if i == 0:
+                fields[0] = "private-marker"
+            if name == "reflect" and info["arm"] == "with":
+                fields[-1] = "Backlog the verification rule as a proposal and wait for approval before installing it."
+            code, raw, err = response("trial-" + str(i), fields)
+            events = [json.loads(line) for line in raw.splitlines()]
+            events[-1]["usage"].update(input_tokens=10 if info["arm"] == "with" else 7,
+                                       cached_input_tokens=2, output_tokens=3)
+            scripted.append((code, b"\n".join(json.dumps(e).encode() for e in events), err))
+        self.execute.side_effect = scripted
+        with patch("builtins.print"):
+            self.assertEqual(ab.run(self.folder, "fixture"), 0)
+            self.assertEqual(ab.run(self.folder, "fixture"), 0)
+        self.assertEqual(self.execute.call_count, 122)
+        journal = json.loads((self.folder / "ab.json").read_bytes())
+        summary = ab.summary(journal)
+        self.assertEqual(summary["paired_counts"]["exact"], 61)
+        self.assertEqual(summary["outcomes"], {"gain": 1, "loss": 1, "tie": 59, "unconfirmed": 0})
+        self.assertEqual(summary["totals"]["delta"]["tokens"], 61 * 3)
+        self.assertEqual(summary["totals"]["with"]["equivalent_only"], 1)
+        self.assertEqual(summary["totals"]["without"]["unresolved"], 1)
+        timed = ab.summary(journal, exclude_time=["reflect"])
+        self.assertEqual(timed["comparable_seconds"]["pairs"], 60)
+        self.assertEqual(timed["totals"], summary["totals"])
+        self.assertEqual(timed["exact_groups"]["without_only"], ["reflect"])
+        self.assertEqual(len(timed["exact_groups"]["both"]), 59)
+        first = journal["attempts"][0]
+        gap = dict(journal, attempts=[dict(first, clock_gap=True), *journal["attempts"][1:]])
+        self.assertEqual(ab.summary(gap)["comparable_seconds"]["excluded"], [first["name"]])
+        with self.assertRaises(ValueError):
+            ab.summary(journal, exclude_time=["bad-name"])
+        with self.assertRaises(ValueError):
+            ab.summary(dict(journal, attempts=[dict(first, status="pass")]))
+        self.assertNotIn("private-marker", json.dumps([journal, summary]))
+        for key in ("arm", "thread_sha256", "prompt_sha256", "skill_sha256"):
+            first, second = journal["attempts"][:2]
+            wrong = dict(second, **{key: first[key]})
+            with self.assertRaises(ValueError):
+                ab.validate(dict(journal, attempts=[first, wrong]), config, jobs)
+        self.assertEqual(ab.summary(dict(journal, attempts=journal["attempts"][:-1]))["outcomes"]["unconfirmed"], 1)
+        with self.assertRaises(ValueError):
+            ab.run(self.folder, "other")
+
+    def test_pair_missing_usage_interruption_and_limits(self):
+        import paired_eval as ab
+        self.execute.side_effect = [response("t", ["wrong"])]
+        with patch("builtins.print"):
+            self.assertEqual(ab.run(self.folder, "fixture"), 1)
+            self.assertEqual(ab.run(self.folder, "fixture"), 1)
+        self.assertEqual(self.execute.call_count, 1)
+        data = json.loads((self.folder / "ab-summary.json").read_bytes())
+        self.assertEqual(data["missing_usage"], 1)
+        self.assertIsNone(data["totals"]["delta"]["tokens"])
+        with tempfile.TemporaryDirectory() as t, patch("builtins.print"):
+            self.assertEqual(ab.run(Path(t), "fixture", 10), 1)
+        self.assertEqual(self.execute.call_count, 1)
+        self.execute.side_effect = [KeyboardInterrupt()]
+        with tempfile.TemporaryDirectory() as t, patch("builtins.print"):
+            with self.assertRaises(KeyboardInterrupt):
+                ab.run(Path(t), "fixture")
+            self.assertEqual(ab.run(Path(t), "fixture"), 1)
+            self.assertEqual(self.execute.call_count, 2)
+
+    def test_supplement_has_its_own_journal_and_identical_task(self):
+        import paired_eval as ab
+        _, jobs = ab.design("fixture", only="automate-me")
+        old_config, original = ab.design("fixture", ab.LEGACY)
+        self.assertEqual(jobs, original[4:6])
+        self.assertEqual({row[0]["arm"] for row in jobs}, {"with", "without"})
+        self.assertNotEqual(ab.design("fixture")[0]["command_sha256"], old_config["command_sha256"])
+        self.assertNotIn(ab.OPTIONS[-1], ab.command(ab.LEGACY))
+        self.assertIn(ab.OPTIONS[-1], ab.command())
+        with self.assertRaises(ValueError):
+            ab.design("fixture", only="unknown")
 
     def test_ci_denied(self):
         with patch.dict(os.environ, CI="true"), self.assertRaises(ValueError):

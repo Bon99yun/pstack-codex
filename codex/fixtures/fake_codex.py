@@ -22,22 +22,102 @@ def log(kind, **data):
 
 
 def schema(out):
-    def save(name, data):
-        (out / (name + ".json")).write_text(json.dumps(data))
+    """Small, independent wire shapes. Break one contract at a time."""
+    def obj(**fields):
+        return {"type": "object", "properties": {name: {"type": kind} if isinstance(kind, str) else kind
+                                                for name, kind in fields.items()}, "required": list(fields)}
 
-    (out / "v2").mkdir(exist_ok=True)
+    def variant(label, **fields):
+        return obj(type={"enum": [label], "type": "string"}, **fields)
+
+    def save(name, value):
+        path = out / (name + ".json")
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(value))
+
+    def request(name, **fields):
+        save("v2/" + name + "Params", dict(obj(**fields), required=[]))
+
+    def typed(values):
+        return {"enum": values.split(), "type": "string"}
+
     for name, methods in {
         "ClientRequest": "initialize config/read model/list thread/start thread/read thread/unsubscribe "
-                         "thread/loaded/list turn/start turn/interrupt",
+                         "thread/loaded/list turn/start turn/interrupt thread/turns/list",
         "ServerNotification": "turn/started turn/completed item/completed thread/closed thread/tokenUsage/updated",
         "ServerRequest": "item/tool/call",
     }.items():
-        save(name, {"oneOf": [{"properties": {"method": {"enum": [m]}}} for m in methods.split()]})
-    keys = "ephemeral allowProviderModelFallback sandbox config model dynamicTools"
+        options = []
+        for method in methods.split():
+            binding = "".join(x[0].upper() + x[1:] for x in method.split("/"))
+            binding += "Notification" if name == "ServerNotification" else "Params"
+            if method == "item/tool/call":
+                binding = "DynamicToolCallParams"
+            options.append(obj(method=typed(method), params={"$ref": "#/definitions/" + binding}))
+        save(name, {"oneOf": options})
+    s, o, a, b = "string", "object", "array", "boolean"
+    save("v1/InitializeParams", obj(clientInfo=o, capabilities=o))
+    request("ConfigRead", cwd=s)
+    save("v2/ConfigReadResponse", obj(config=o))
+    request("ModelList", includeHidden=b, cursor=s, limit="integer")
+    save("v2/ModelListResponse", dict(obj(data=a, nextCursor=s),
+                                     definitions={"Model": obj(model=s, supportedReasoningEfforts=a),
+                                                  "ReasoningEffortOption": obj(reasoningEffort=s)}))
+    start = dict(obj(cwd=s, model=s, ephemeral=b, allowProviderModelFallback=b, sandbox=typed("read-only"),
+                     config=o, dynamicTools=a), required=[])
     if MODE == "old-close":
-        keys = keys.replace("dynamicTools", "")
-    save("v2/ThreadStartParams", {"properties": dict.fromkeys(keys.split())})
-    save("v2/TurnStartParams", {"properties": {} if MODE == "old" else {"outputSchema": {}}})
+        del start["properties"]["dynamicTools"]
+    if MODE == "extra":
+        start["properties"]["newOptional"] = {"type": s}
+    if MODE == "new-required":
+        start["required"].append("unknown")
+    if MODE == "bad-type":
+        start["properties"]["ephemeral"]["type"] = s
+    start["definitions"] = {"DynamicToolSpec": {"oneOf": [variant("namespace", name=s, tools=a)]},
+                            "DynamicToolNamespaceTool": {"oneOf": [
+                                variant("function", name=s, description=s, inputSchema={})]}}
+    save("v2/ThreadStartParams", start)
+    save("v2/ThreadStartResponse", dict(obj(cwd=s, model=s, modelProvider=s, thread=o, reasoningEffort=s,
+                                          sandbox=o, approvalPolicy=s), definitions={"Thread": obj(id=s)}))
+    turn = dict(obj(threadId=s, input=a, outputSchema={}), definitions={
+        "UserInput": {"oneOf": [variant("text", text=s, text_elements=a)]}})
+    if MODE == "old":
+        del turn["properties"]["outputSchema"]
+    save("v2/TurnStartParams", turn)
+    save("v2/TurnStartResponse", dict(obj(turn=o), definitions={"Turn": obj(id=s)}))
+    request("TurnInterrupt", threadId=s, turnId=s)
+    save("v2/TurnStartedNotification", obj(threadId=s, turn=o))
+    save("v2/TurnCompletedNotification", dict(obj(threadId=s, turn=o), definitions={
+        "Turn": obj(id=s, status=typed("completed failed interrupted"), items=a)}))
+    states = obj(status=typed("completed errored interrupted"), message=s)
+    item = variant("collabAgentToolCall", senderThreadId=s, receiverThreadIds={"type": a, "items": {"type": s}},
+                   agentsStates={"type": o, "additionalProperties": states}, id=s, tool=typed("spawnAgent wait"),
+                   status=typed("completed failed"))
+    if MODE == "bad-collab":
+        item["properties"].pop("agentsStates")
+    save("v2/ItemCompletedNotification", dict(obj(threadId=s, turnId=s, item=o), definitions={
+        "ThreadItem": {"oneOf": [variant("agentMessage", text=s, id=s), item]}}))
+    save("DynamicToolCallParams", obj(threadId=s, turnId=s, namespace=s, tool=s, arguments={}))
+    save("DynamicToolCallResponse", dict(obj(success=b, contentItems=a), definitions={
+        "DynamicToolCallOutputContentItem": {"oneOf": [variant("inputText", text=s)]}}))
+    request("ThreadRead", threadId=s, includeTurns=b)
+    save("v2/ThreadReadResponse", dict(obj(thread=o), definitions={
+        "Thread": obj(id=s, parentThreadId=s, source=o, agentRole=s, status=o),
+        "SubAgentSource": {"oneOf": [obj(thread_spawn=obj(parent_thread_id=s, depth="integer", agent_path=s))]}}))
+    request("ThreadLoadedList")
+    save("v2/ThreadLoadedListResponse", obj(data={"type": a, "items": {"type": s}}, nextCursor=s))
+    request("ThreadUnsubscribe", threadId=s)
+    save("v2/ThreadUnsubscribeResponse", obj(status=typed("unsubscribed")))
+    save("v2/ThreadClosedNotification", obj(threadId=s))
+    if MODE != "no-history":
+        request("ThreadTurnsList", threadId=s, cursor=s, limit="integer", itemsView=typed("full"))
+        save("v2/ThreadTurnsListResponse", dict(obj(data=a, nextCursor=s), definitions={
+            "ThreadTurnsListTurn": obj(id=s, items=a, status=s)}))
+    if MODE != "no-usage":
+        counters = dict.fromkeys(["totalTokens", "inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens"],
+                                 "integer")
+        save("v2/ThreadTokenUsageUpdatedNotification", dict(obj(threadId=s, turnId=s, tokenUsage=o), definitions={
+            "ThreadTokenUsage": obj(total=o), "TokenUsageBreakdown": obj(**counters)}))
 
 
 if ARGS[:4] == ["sandbox", "-P", "test", "--"]:
@@ -62,7 +142,7 @@ if ARGS[:4] == ["sandbox", "-P", ":read-only", "--"]:
         sys.exit(10)  # No verdict: the sandbox failed before starting unittest.
     os.execv(ARGS[4], ARGS[4:])
 if ARGS == ["--version"]:
-    print("codex-cli fixture")
+    print("codex-cli 999.0.0" if MODE == "future" else "codex-cli 0.177.4")
     sys.exit(17 if MODE == "bad-version" else 0)
 if ARGS == ["debug", "prompt-input"]:
     tools = {"spawn_agent": {"required": ["task_name", "message"],
@@ -81,7 +161,8 @@ if ARGS == ["debug", "prompt-input"]:
         sys.exit(17)
     sys.exit()
 if "--help" in ARGS:
-    print("--remote --output-schema --stdio --strict-config")
+    for flag in ["remote", "output-schema", "stdio", "strict-config", "json", "ephemeral", "ignore-user-config", "ignore-rules", "skip-git-repo-check", "sandbox", "model"]:
+        print("  --" + flag)
     sys.exit(17 if MODE == "bad-help" else 0)
 if "generate-json-schema" in ARGS:
     schema(Path(ARGS[ARGS.index("--out") + 1]))
@@ -110,6 +191,10 @@ def turn(params):
     assert params["threadId"] == thread_id and params["outputSchema"]["additionalProperties"] is False
     log("start", task=name, inputs=task.get("untrusted_sources", []), feedback=task.get("untrusted_feedback"))
 
+    if MODE == "dispatched-hold":
+        log("held")
+        time.sleep(60)
+
     def usage(n, **overrides):
         counts = {"inputTokens": 8 * n, "outputTokens": 2 * n, "totalTokens": 10 * n, "cachedInputTokens": 3 * n,
                   "reasoningOutputTokens": n}
@@ -125,6 +210,9 @@ def turn(params):
         usage(2)
         usage(2)
         usage(1)
+    if MODE == "partial-hold":
+        log("held")
+        time.sleep(60)
     if action == "invalid-usage":
         usage(1, tokenUsage={"total": {}})
     changed = []
@@ -216,6 +304,9 @@ for line in sys.stdin:
     if method == "initialize":
         reply()
     elif method == "config/read":
+        if WORKER and MODE == "reserved-hold":
+            log("held")
+            time.sleep(60)
         agents = {"enabled": not WORKER or MODE == "nested-enabled"}
         if MODE == "disabled":
             agents["enabled"] = False

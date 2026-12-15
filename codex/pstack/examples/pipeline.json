@@ -11,11 +11,13 @@
     {
       "id": "design",
       "role": "explorer",
+      "priority": 10,
       "prompt": "pair.py에 두 정수의 합을 반환하는 add(a, b)를 추가할 때 필요한 경계 사례를 조사하고 decisions에 기록해 주세요."
     },
     {
       "id": "library",
       "role": "implementer",
+      "reserve_tokens": 12000,
       "depends_on": ["design"],
       "inputs": { "design": ["decisions"] },
       "write_paths": ["pair.py"],
@@ -24,6 +26,7 @@
     {
       "id": "cases",
       "role": "implementer",
+      "reserve_tokens": 12000,
       "depends_on": ["design"],
       "inputs": { "design": ["decisions"] },
       "write_paths": ["tests/test_pair.py"],

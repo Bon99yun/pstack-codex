@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -33,7 +34,7 @@ def command(exe, team):
     return [*flags, "-"]
 
 
-def execute(prompt, team):
+def execute(prompt, team, *, fixture_options=()):
     exe = shutil.which("codex")
     if not exe or os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         raise ValueError("local Codex only")
@@ -45,7 +46,9 @@ def execute(prompt, team):
         work = Path(tmp).resolve() / "project"
         work.mkdir(mode=0o500)
         env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "TMPDIR": tmp, "CODEX_HOME": login, "LANG": "en_US.UTF-8"}
-        job = subprocess.Popen(command(exe, team), cwd=work, env=env, start_new_session=True,
+        argv = command(exe, team)
+        argv[-1:-1] = fixture_options
+        job = subprocess.Popen(argv, cwd=work, env=env, start_new_session=True,
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             out, err = job.communicate(prompt.encode(), timeout=180 if team else 90)
@@ -165,7 +168,6 @@ def trace(events):
         for key, value in item["agents_states"].items():
             message = value.get("message") or ""
             outcomes.append({"child": label(key), "status": value["status"],
-                             "result": message if message in ("ledger=33", "audit=2") else None,
                              "message_sha256": sha(message.encode()) if message else None})
         prompt = (item.get("prompt") or "").lower()
         records.append({"event": event["type"], "tool": item["tool"], "status": item["status"],
@@ -197,6 +199,8 @@ def collaboration(items, parent):
                 continue
             children[ids[0]] = matches[0]
         elif item["tool"] == "wait":
+            if len(set(ids)) != len(ids) or not set(ids) <= children.keys():
+                bad = True
             for tid, outcome in item["agents_states"].items():
                 if tid not in children or tid not in ids:
                     bad = True
@@ -205,6 +209,8 @@ def collaboration(items, parent):
                 if status in {"running", "pending_init"}:
                     continue
                 role = children[tid]
+                if role in collected:
+                    bad = True
                 if status != "completed":
                     collected[role] = status if status in {"interrupted", "errored", "shutdown"} else "lost"
                     bad = True
@@ -241,6 +247,8 @@ def evaluate(events, name, expected):
             i["type"] != "collab_tool_call" for i in [*tools, *started])):
         return dict(evidence, status="unexpected_tool")
     messages = [i["text"] for i in completed if i["type"] == "agent_message"]
+    evidence["messages"] = len(messages)
+    evidence["thread_sha256"] = sha(events[0]["thread_id"].encode())
     answer = messages[-1] if messages else ""
     evidence.update(grade(answer, expected, name), response_sha256=sha(answer.encode()))
     if name == "reflect" and len(messages) > 1:
@@ -253,10 +261,11 @@ def evaluate(events, name, expected):
     return evidence
 
 
-def measure(name, prompt, expected, collect=False):
+def measure(name, prompt, expected, collect=False, *, fixture_options=()):
     start = time.monotonic()
     try:
-        code, out, err = execute(prompt, name == TEAM)
+        code, out, err = (execute(prompt, name == TEAM, fixture_options=fixture_options)
+                          if fixture_options else execute(prompt, name == TEAM))
         events = [json.loads(line) for line in out.splitlines()]
         evidence = evaluate(events, name, expected)
         if collect and not code and evidence["status"] == "pass":
@@ -339,11 +348,26 @@ def main():
     cli.add_argument("--diagnose-reflect", action="store_true",
                      help="only run the separate four-decision reflect probe once")
     cli.add_argument("--managed-pair", action="store_true")
+    cli.add_argument("--deslop-behavior", action="store_true", help="fixed isolated Git actions, at most six decisions")
+    cli.add_argument("--deslop-tools", action="store_true", help="one commit request with fixed local fixture tools")
+    cli.add_argument("--native-pair", action="store_true", help="one direct-child challenge, independent from --managed-pair")
+    cli.add_argument("--ab", action="store_true", help="one alternating pair per skill, no automatic retries")
+    cli.add_argument("--only", help="run a single named A/B pair in its canonical order, in a separate directory")
+    cli.add_argument("--max-tokens", type=int, help="A/B admission ceiling, at most 2,000,000 observed tokens")
     args = cli.parse_args()
     if os.getenv("CI") or os.getenv("GITHUB_ACTIONS"):
         cli.error("live runs are disabled in CI")
     if args.diagnose_reflect and (args.managed_pair or args.diagnose_team or args.retry_transport):
         cli.error("--diagnose-reflect runs alone without retries")
+    if args.max_tokens is not None and (not args.ab or not 0 < args.max_tokens <= 2_000_000):
+        cli.error("--max-tokens requires --ab and a value in 1..2000000")
+    if args.only is not None and (not args.ab or args.only not in cases() or args.only == TEAM):
+        cli.error("--only requires --ab and one skill name")
+    separate = (args.ab, args.deslop_behavior, args.deslop_tools, args.native_pair)
+    if sum(separate) > 1:
+        cli.error("run each evaluation separately")
+    if any(separate) and (args.managed_pair or args.retry_transport or args.diagnose_team or args.diagnose_reflect):
+        cli.error("behavior mode runs alone without retries")
     folder = args.output
     folder.mkdir(mode=0o700, exist_ok=True)
     if (folder.resolve().is_relative_to(HERE.parent) or folder.is_symlink()
@@ -352,6 +376,33 @@ def main():
     lock = os.open(folder, os.O_RDONLY)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        sys.dont_write_bytecode = True
+        sys.path.insert(0, str(HERE / "pstack/scripts"))
+        from pstack_protocol import Refusal, capabilities
+        try:
+            info = capabilities()
+        except (OSError, subprocess.SubprocessError, Refusal):
+            cli.error("cannot verify installed Codex CLI contract")
+        if not info["live"]:
+            cli.error("incompatible CLI: " + ", ".join(info["issues"]["live"]))
+        if args.ab:
+            import paired_eval
+            import verify
+            if not __debug__:
+                cli.error("paired evaluation requires the wire assertions")
+            with tempfile.TemporaryDirectory(prefix="paired-wire-", dir="/tmp") as tmp:
+                work = Path(tmp) / "project"
+                work.mkdir(mode=0o500)
+                (Path(tmp) / "codex").mkdir()
+                env = {"HOME": tmp, "TMPDIR": tmp, "PATH": os.environ["PATH"], "CODEX_HOME": tmp + "/codex"}
+                verify.check_inline(work, env, HERE / "pstack", only=args.only)
+            return paired_eval.run(folder, info["version"], args.max_tokens or paired_eval.ALLOWANCE, args.only)
+        if args.deslop_behavior:
+            import deslop_eval
+            return deslop_eval.run(folder, info["version"])
+        if args.deslop_tools or args.native_pair:
+            import tool_eval
+            return tool_eval.run(folder, info["version"], args.native_pair)
         if args.managed_pair:
             from managed_eval import diagnose
             return diagnose(folder)

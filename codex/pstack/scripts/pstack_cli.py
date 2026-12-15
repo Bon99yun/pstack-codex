@@ -110,7 +110,8 @@ def dispatch(args):
                         subagent_model=agents.get("default_subagent_model"),
                         subagent_effort=agents.get("default_subagent_reasoning_effort"),
                         role_defaults=parent["roleDefaults"])
-        info["ok"] = info["managed"] and info["close_agent"] and "error" not in info["native"]
+        info["ok"] = all(info[k] for k in ("managed", "close_agent", "native_trace", "token_usage"))
+        info["ok"] = info["ok"] and "error" not in info["native"]
         return info
     if action == "check":
         plan = plan_from(args.plan)
@@ -183,13 +184,14 @@ def main(legacy):
     try:
         if argv and argv[0] in ("-h", "--help"):
             parser().print_help()
-            print("\nFor a separate close_agent session use no arguments, -- PROMPT, or --exec [--trace] PROMPT.")
+            print("\nFor a separate close_agent session use no arguments, -- PROMPT, or --exec [--trace | --trace-file FILE] PROMPT.")
             return 0
         require(os.name == "posix", "Unix sockets and POSIX process groups required")
         require(os.environ.get("PSTACK_WORKER_DEPTH", "0") == "0", "nested pstack execution forbidden")
-        if not argv or argv[0] in {"--exec", "--trace", "--"}:
-            require(capabilities()["close_agent"], "missing lifecycle APIs, use host tools or work sequentially")
-            return legacy()
+        if not argv or argv[0] in {"--exec", "--trace", "--trace-file", "--"}:
+            info = capabilities()
+            require(info["close_agent"], "missing lifecycle APIs: " + ", ".join(info["issues"]["close_agent"]))
+            return legacy(info)
         result = dispatch(parser().parse_args(argv))
         if result is not None:
             print(json.dumps(result, ensure_ascii=False, sort_keys=True))

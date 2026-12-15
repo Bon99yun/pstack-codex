@@ -170,7 +170,7 @@ class Session:
                 item = params["item"]
                 if item["type"] == "agentMessage":
                     messages[item["id"]] = item
-                if item["type"] == "collabAgentToolCall":
+                if item["type"] in {"collabAgentToolCall", "collabToolCall", "subAgentActivity"}:
                     raise Refusal("unexpected nested agent call")
             if event.get("method") != "turn/completed" or params["turn"]["id"] != turn_id:
                 continue
@@ -182,6 +182,8 @@ class Session:
                 raise Transient("Codex turn failed")
             require(turn["status"] == "completed" and not turn.get("error"), "incomplete Codex turn")
             for item in turn.get("items", []):
+                if item["type"] in {"collabAgentToolCall", "collabToolCall", "subAgentActivity"}:
+                    raise Refusal("unexpected nested agent call")
                 if item["type"] == "agentMessage":
                     messages[item["id"]] = item
             final = [m["text"] for m in messages.values() if m.get("phase") in (None, "final_answer")]

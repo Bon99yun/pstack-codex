@@ -13,6 +13,7 @@ import test_workflow as workflow
 from pstack_contract import digest, encode
 
 RELEASES = {
+    11: "66379cc0ea32e6ea7a5115e74da4ba59351e5947",
     10: "1fca0a34c9d84c60d8255e54cf8e6c07bfcb34d3",
     9: "fe1c8aff9bea0d50d756db719969361dfaae8f1c",
     8: "aa9fb6852c67d03bb01403ca2b2484c62b3a8e8a",
@@ -224,6 +225,19 @@ class Import(unittest.TestCase):
 
     def test_format2_from_v10(self):
         self.format2(10)
+
+    def test_format2_from_v11(self):
+        self.format2(11)
+
+    def test_v11_unreported_tokens_remain_unknown(self):
+        self.old(11)
+        self.w.define(workflow.task("a", "unknown"), workflow.task("b"), budget={"tokens": 60})
+        self.run_old(code=1)
+        self.upgrade()
+        self.assertFalse(self.migrate()["migrated"])
+        data = self.w.execute(action="resume", code=1)
+        self.assertIsNone(data["usage"]["remaining"]["tokens"])
+        self.assertEqual(len(self.w.events("start")), 1)
 
     def format2(self, version):
         self.old(version)

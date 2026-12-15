@@ -1,6 +1,6 @@
 {
   "name": "pstack",
-  "version": "0.15.51-codex.11",
+  "version": "0.15.51-codex.12",
   "description": "Explicit workflows for design, debugging, code cleanup and verification. Adapted from pstack by Lauren Tan and deslop by Cursor.",
   "license": "MIT",
   "skills": "./skills/",

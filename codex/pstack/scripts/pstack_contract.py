@@ -167,8 +167,10 @@ def plan_from(path):
     ids, scopes = set(), []
     for task in tasks:
         require(isinstance(task, dict) and {"id", "role", "prompt"} <= task.keys() <= {
-            "id", "role", "prompt", "write_paths", "idempotent", "retries", "model", "effort", "depends_on", "inputs"},
+            "id", "role", "prompt", "write_paths", "idempotent", "retries", "model", "effort",
+            "depends_on", "inputs", "priority", "reserve_tokens", "reserve_usd_micros"},
             "invalid task fields")
+        bounded(task.get("priority", 0), -100, 100, "priority")  # do not change old plan fingerprints
         name = identifier(task["id"])
         require(name not in ids, "duplicate task id")
         ids.add(name)

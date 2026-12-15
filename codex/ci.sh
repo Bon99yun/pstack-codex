@@ -21,11 +21,13 @@ if [[ $1 == local ]]; then
 else
   [[ $2 == isolated ]]
 fi
-test "$(codex --version)" = "codex-cli 0.177.4"
+# Probe the exact PATH-selected executable before launching any installed workflow.
+# The setup workflow can pin a reproducible binary. Local upgrades must satisfy the wire contract.
+python -B codex/pstack/scripts/pstack_protocol.py
 node --version
 bun --version
 cargo --version
-units=(ci close_agent deslop live sync runners migration workflow)
+units=(ci admission close_agent deslop live sync runners migration workflow)
 case "$1" in
   local)
     # Only local_ci.py supplies the committed checkout and private profile.

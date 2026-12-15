@@ -2,7 +2,9 @@
 
 [한국어 안내서](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md) · [Codex plugin source](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack) · [All skills](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack/skills)
 
-Use pstack to trace unfamiliar code before editing it, reproduce a bug, or check what a change could break before merging. This unofficial port of [Lauren Tan’s pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) includes the shared workflows and a built-in Codex adaptation of deslop. Call a skill explicitly in Codex CLI.
+Use pstack to trace unfamiliar code before editing it, reproduce a bug, or check what a change could break before merging. This unofficial port of [Lauren Tan’s pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) has **61 explicitly invoked skills** including 60 shared workflows and the Codex adaptation of `deslop`.
+
+The public install below targets **0.15.51-codex.11**. The [local development build](#local-development-build) is **0.15.51-codex.12**, pending publication. Check the installed version before using its new options.
 
 ## Install and verify
 
@@ -39,7 +41,7 @@ $pstack:deslop Review the staged parser diff. Suggest changes only.
 $pstack:poteto-mode Fix the parser in src/parser.py, test it, and commit only that change. Do not push.
 ```
 
-In the second example pstack already includes [deslop](codex/pstack/skills/deslop/SKILL.md). Before each authorized new commit the current session reviews the exact change, removes only proven noise within edit scope and reruns affected checks on the final staged patch. Partial staging, unrelated changes that could affect the checks, failed tests or a changed candidate stop the commit and push. Pushing an existing commit alone leaves code and history alone.
+In the second example pstack already includes [deslop](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/pstack/skills/deslop/SKILL.md). Before each authorized new commit the current session reviews the exact change, removes only proven noise within edit scope and reruns affected checks on the final staged patch. Partial staging, unrelated changes that could affect the checks, failed tests or a changed candidate stop the commit and push. Pushing an existing commit alone leaves code and history alone.
 
 This workflow uses Git and a bundled Python 3.9+ helper with no third-party dependencies. The helper compares the candidate before and after each explicit test command. The session judges the edits and owns the commit. There is no Git hook, background model or effect on raw shell commits. Use `$pstack:unslop` for prose and `$pstack:no-comments` for comment audits.
 
@@ -68,6 +70,44 @@ codex plugin remove pstack@pstack-codex
 codex plugin marketplace remove pstack-codex
 ```
 
+## Local development build
+
+These changes are in the local `.12` checkout. The GitHub marketplace will pick them up after publication.
+
+| Feature | What to check |
+|---|---|
+| Native agents | `--trace-file` records parent and child IDs, roles, terminal state and result receipts. An empty wait proves nothing. Release requires a close event and a separate loaded-thread check. |
+| CLI updates | `doctor`, the launcher and local CI check the selected binary and its app-server schema. Missing required fields block affected features. Codex CLI 0.177.4 was tested on macOS. |
+| Managed parallelism | Ready tasks run by priority within the approved plan, thread slots, CPU and memory limits. A missing load probe allows one new task at a time. |
+| Reservations | Set `budget.tokens` and each task’s `reserve_tokens`. The launcher reserves before dispatch and accounts for actual usage. Unknown charges block new starts. Running turns may exceed the budget. |
+| Code cleanup | Opt-in model tests check the choice of `deslop`, safe edits, retesting, local commit verification and requests that authorize no changes. |
+| Paired evaluation | Compare all 61 fixed tasks with and without the inline skill. Reports separate exact scores, limited secondary checks, elapsed time, tokens and missing evidence. |
+
+With a reviewed local `.12` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
+
+```sh
+(
+  set -e
+  scratch=$(mktemp -d)
+  export CODEX_HOME="$scratch"
+  codex plugin marketplace add "$PWD"
+  codex plugin add pstack@pstack-codex --json
+  codex plugin list --marketplace pstack-codex
+  codex plugin remove pstack@pstack-codex
+  codex plugin marketplace remove pstack-codex
+)
+```
+
+To inspect a plan from a trusted Git root, set `launcher` to the absolute path of `codex/pstack/scripts/pstack_codex.py` in that checkout. The following commands use uv to resolve the declared dependencies. The last line starts paid model work and requires explicit approval to delegate.
+
+```sh
+uv run --no-project --script "$launcher" doctor
+uv run --no-project --script "$launcher" check plan.json
+uv run --no-project --script "$launcher" run plan.json --delegate
+```
+
+Live evaluations are separate from CI. From the development checkout, use `python3 -B codex/live.py --live --deslop-tools --output "$(mktemp -d)"` for one synthetic local commit or `--ab` for up to 122 model calls. Use an existing CLI login and review the budget first. Installed skill loading is checked separately against a local mock endpoint. A single pair per task cannot establish a general performance benefit.
+
 ## Contributing
 
 Work on the [`pstack-codex` branch](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex). Keep the original `pstack/` tree intact. See the [porting and test guide (Korean)](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md#유지보수와-검증) before editing generated files. From the repository root, check the distribution with Python 3.9+.
@@ -82,7 +122,7 @@ The [integration tests](https://github.com/Bon99yun/pstack-codex/blob/pstack-cod
 
 Copyright © 2026 Lauren Tan. The [MIT license](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/pstack/LICENSE) covers pstack and its Codex port. The port also uses [common skill adaptations from backnotprop](https://github.com/backnotprop/pstack/tree/dc4938dcef15a2b1417cc5457a2e3a5b1bdade37).
 
-The built-in code cleanup workflow adapts [Cursor Team Kit’s deslop](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md), copyright (c) 2026 Cursor. The plugin includes its [MIT license](codex/pstack/skills/deslop/LICENSE). No separate Team Kit installation is needed.
+The built-in code cleanup workflow adapts [Cursor Team Kit’s deslop](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md), copyright (c) 2026 Cursor. The plugin includes its [MIT license](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/pstack/skills/deslop/LICENSE). No separate Team Kit installation is needed.
 
 This fork retains the [Cursor plugin collection](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/.cursor-plugin/marketplace.json). The Codex marketplace installs only `codex/pstack/`. Other plugins have their own licenses.
 
