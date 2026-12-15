@@ -25,6 +25,7 @@ BRIEFS = {
 NATIVE = {
     "CODEX.md", ".codex-plugin/plugin.json", "scripts/pstack_codex.py",
     "skills/arena/scripts/ballot.py", "skills/arena/scripts/isolate.py", "skills/arena/scripts/judge.py",
+    "skills/arena/scripts/linux_guard.py", "skills/arena/scripts/landlock.c",
     "skills/deslop/scripts/candidate.py",
     "skills/poteto-mode/scripts/worktree-audit.sh",
     "skills/poteto-mode/scripts/watch-pr/watch-pr", "skills/poteto-mode/scripts/watch-pr/start.ts",

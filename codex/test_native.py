@@ -90,7 +90,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.14"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.15"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -109,7 +109,8 @@ class Project:
                                   (11, "66379cc0ea32e6ea7a5115e74da4ba59351e5947"),
                                   (12, "38d8123a861ac64ba4772dbefa5eb7c19a3f1123"),
                                   (13, "f3c1f7981b4502644268f01b329c200b77b77bf4"),
-                                  (14, "e698918eb5efd84235248ac459ef952e14278ccf")):
+                                  (14, "e698918eb5efd84235248ac459ef952e14278ccf"),
+                                  (15, "8bebf1fef76c0b042a36908965474eeb46012c8c")):
             archive = subprocess.check_output(
                 ["git", "archive", revision, ".agents/plugins/marketplace.json", "codex/pstack"],
                 cwd=port.HERE.parent, env=self.env)
@@ -129,7 +130,7 @@ class Project:
                 assert not old_path.exists()
             shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
-        print("isolated .7, .10, .11, .12, .13 and .14 discovery passed, refreshing the local marketplace in place", flush=True)
+        print("isolated .7, .10, .11, .12, .13, .14 and .15 discovery passed, refreshing the local marketplace in place", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -311,8 +312,11 @@ def check_arena_ballot(project):
     send = ["--send-to", "anthropic", "--model", "claude-sonnet-5-5"]
     for args, data in (([], line(function)), (send, line(frame)), (send, line(frame) + line({"approve": "wrong"}))):
         run = subprocess.run([*command[:-1], judge, *args], check=False, input=data, cwd=project.root,
-                             env=project.env, timeout=10, capture_output=True)
+                             env=project.env, timeout=10, capture_output=True, start_new_session=True)
         assert run.returncode == (2 if args else 0)
+        if args and sys.platform == "linux":
+            assert not run.stdout  # No controlling terminal in this subprocess.
+            continue
         assert len(run.stdout.splitlines()) == 1
         preview = json.loads(run.stdout)
         assert set(preview["packet"]) == {"task", "rubric", "entries", "instructions"}
@@ -1068,7 +1072,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12, .13 and .14 releases")
+    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12, .13, .14 and .15 releases")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

@@ -212,6 +212,34 @@ class Fidelity(unittest.TestCase):
             (root / "other.py").write_text(verify.ARENA_ENV)
             self.assertEqual(list(verify.distribution_issues(root)), ["unsupported instructions: other.py"])
 
+    def test_macos_requires_signed_client_and_sandbox_checks(self):
+        with patch.object(sys, "path", sys.path.copy()):
+            sys.path.insert(0, str(port.DEST / "skills/arena/scripts"))
+            import isolate
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "installation_id").write_text("a" * 36)
+            for vendor, (name, identifier, team, version) in isolate.CLIENTS.items():
+                binary = root / name
+                binary.touch()
+                login = (b"Logged in using ChatGPT" if vendor == "openai" else
+                         b'{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}')
+                with patch.object(sys, "platform", "darwin"), patch.object(isolate, "clean_terminal"), \
+                     patch.dict(isolate.os.environ, {"CODEX_HOME": tmp, "USER": "fixture", "LOGNAME": "fixture"}), \
+                     patch.object(isolate.shutil, "which", return_value=str(binary)), \
+                     patch.object(isolate, "probe") as probe, \
+                     patch.object(isolate, "checked", side_effect=[b"", version.encode(), login]) as checked:
+                    with isolate.client(vendor) as (cmd, _):
+                        self.assertEqual(cmd[0], "/usr/bin/sandbox-exec")
+                        self.assertIn(str(binary), cmd)
+                    signature = checked.call_args_list[0].args[0]
+                    self.assertEqual(signature[:2], ["/usr/bin/codesign", "--verify"])
+                    self.assertIn(identifier, signature[2])
+                    self.assertIn(team, signature[2])
+                    probe.assert_called_once()
+                    self.assertEqual(checked.call_args_list[1].args[0][-1], "--version")
+
     def test_arena_client_rejects_misrouting_actions_and_shared_access(self):
         with patch.object(sys, "path", sys.path.copy()):
             sys.path.insert(0, str(port.DEST / "skills/arena/scripts"))
@@ -234,6 +262,18 @@ class Fidelity(unittest.TestCase):
                        [*first[:-1], {"id": 1, "result": {"thread": {"id": "t", "model": "m", "modelProvider": "other"}}}]):
             with self.assertRaises(ValueError):
                 judge.codex_turn(stream(events), "t", "public", "m")
+
+        def config_event(item):
+            return {"method": "rawResponseItem/completed", "params": {"item": item}}
+        config = {"type": "configuration_update", "reasoning": {"effort": "low"}}
+        with patch.object(sys, "platform", "linux"):
+            self.assertEqual(judge.codex_turn(stream([config_event(config), *first]), "t", "public", "m")[0], "checked")
+            for wrong in (dict(config, model="other"), dict(config, instructions="private"),
+                          dict(config, reasoning={"effort": "medium"})):
+                with self.assertRaises(ValueError):
+                    judge.codex_turn(stream([config_event(wrong), *first]), "t", "public", "m")
+        with patch.object(sys, "platform", "darwin"), self.assertRaises(ValueError):
+            judge.codex_turn(stream([config_event(config), *first]), "t", "public", "m")
 
         init = {"type": "system", "subtype": "init", "session_id": "s", "tools": [], "mcp_servers": [],
                 "plugins": [], "permissionMode": "dontAsk", "cwd": str(port.DEST)}

@@ -278,8 +278,8 @@ def expected_policy(name):
 
 # Only this opt-in client adapter needs foreign settings. Pin the exact
 # restrictions and still check the rest of the script for foreign instructions.
-ARENA_ENV = '''            env.update(CLAUDE_CODE_TMPDIR=str(scratch),
-                       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
+ARENA_ENV = '''    env.update(CLAUDE_CODE_TMPDIR=str(scratch),
+               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
 '''
 
 

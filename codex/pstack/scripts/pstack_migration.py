@@ -22,7 +22,7 @@ from pstack_usage import observe
 
 LEGACY = tuple(f"0.15.51-codex.{n}" for n in range(4, 8))
 # Preserve the actual producer on resumed format 2 runs.
-FORMAT2 = {f"0.15.51-codex.{n}" for n in range(8, 16)}
+FORMAT2 = {f"0.15.51-codex.{n}" for n in range(8, 17)}
 BACKUP = "checkpoint.v1.json"
 SEAL = "migration.json"
 TERMINAL = {"succeeded": "PASS", "issues": "ISSUES", "blocked": "BLOCKED"}

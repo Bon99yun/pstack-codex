@@ -21,6 +21,9 @@ if [[ $1 == local ]]; then
 else
   [[ $2 == isolated ]]
 fi
+if [[ $1 == arena-linux ]]; then
+  exec python3 -I -B codex/arena_linux_test.py -v
+fi
 # Probe the exact PATH-selected executable before launching any installed workflow.
 # The setup workflow can pin a reproducible binary. Local upgrades must satisfy the wire contract.
 python -B codex/pstack/scripts/pstack_protocol.py

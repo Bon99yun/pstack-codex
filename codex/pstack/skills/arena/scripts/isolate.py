@@ -1,4 +1,4 @@
-"""Constrain one signed client on the macOS versions tested for arena."""
+"""Constrain one verified native client for an approved arena review."""
 
 import json
 import os
@@ -66,10 +66,68 @@ def probe(guard, options, root):
     require(denied.returncode == 1 and not denied.stdout)
 
 
+def claude_environment(env, scratch):
+    env.update(CLAUDE_CODE_TMPDIR=str(scratch),
+               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
+
+
+CLAUDE_FLAGS = ["--safe-mode", "--restricted", "--setting-sources", "", "--strict-mcp-config"]
+
+
+@contextmanager
+def linux_client(vendor):
+    from linux_guard import sandbox
+    name, _, _, version = CLIENTS[vendor]
+    login = (Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "auth.json"
+             if vendor == "openai" else Path.home() / ".claude" / ".credentials.json")
+    with sandbox(name, login) as build:
+        cmd, opts = build(False)
+        require(checked([*cmd, "--version"], opts).decode().strip() == version)
+        cmd, opts = build(False)
+        if vendor == "openai":
+            status = checked([*cmd, "login", "status"], opts, subprocess.STDOUT)
+            require(status.splitlines()[-1:] == [b"Logged in using ChatGPT"])
+            flags = []
+        else:
+            claude_environment(opts["env"], "/tmp")
+            flags = CLAUDE_FLAGS
+            auth = json.loads(checked([*cmd, *flags, "auth", "status"], opts))
+            require(auth["loggedIn"] is True and auth["authMethod"] == "claude.ai" and auth["apiProvider"] == "firstParty")
+        cmd, opts = build(True)
+        yield [*cmd, *flags], opts
+
+
+def offline_check(vendor):
+    require(sys.platform == "linux" and sys.flags.isolated)
+    from linux_guard import sandbox
+    name, _, _, version = CLIENTS[vendor]
+    with sandbox(name, None) as build:
+        cmd, opts = build(False)
+        require(checked([*cmd, "--version"], opts).decode().strip() == version)
+        cmd, opts = build(False)
+        args = ["login", "status"] if vendor == "openai" else [*CLAUDE_FLAGS, "auth", "status"]
+        p = subprocess.run([*cmd, *args], **opts, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
+        require(p.returncode == 1)
+        if vendor == "openai":
+            require(p.stderr.splitlines()[-1:] == [b"Not logged in"])
+        else:
+            auth = json.loads(p.stdout)
+            require(auth["loggedIn"] is False and auth["authMethod"] == "none" and auth["apiProvider"] == "firstParty")
+
+
+def clean_terminal():
+    require(sys.flags.isolated)
+    require(not any(os.environ.get(k) for k in ("CODEX_THREAD_ID", "CLAUDECODE", "CI")))
+
+
 @contextmanager
 def client(vendor):
-    require(sys.platform == "darwin" and sys.flags.isolated)
-    require(not any(os.environ.get(k) for k in ("CODEX_THREAD_ID", "CLAUDECODE", "CI")))
+    clean_terminal()
+    if sys.platform == "linux":
+        with linux_client(vendor) as verified:
+            yield verified
+        return
+    require(sys.platform == "darwin")
     name, identifier, team, version = CLIENTS[vendor]
     binary = Path(shutil.which(name)).resolve(strict=True)
     with tempfile.TemporaryDirectory(dir="/tmp") as temp:
@@ -95,8 +153,7 @@ def client(vendor):
         else:
             env.update(HOME=str(Path.home()), USER=os.environ["USER"], LOGNAME=os.environ["LOGNAME"],
                        SHELL="/bin/zsh", DISABLE_AUTOUPDATER="1")
-            env.update(CLAUDE_CODE_TMPDIR=str(scratch),
-                       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
+            claude_environment(env, scratch)
             guard.extend(["-D", f"OWNER={Path.home()}", "-p", POLICY + ANTHROPIC])
         probe(guard, options, root)
         cmd = command(guard, binary)
@@ -104,7 +161,7 @@ def client(vendor):
         if vendor == "openai":
             require(b"Logged in using ChatGPT" in checked([*cmd, "login", "status"], options, subprocess.STDOUT))
         else:
-            cmd.extend(["--safe-mode", "--restricted", "--setting-sources", "", "--strict-mcp-config"])
+            cmd.extend(CLAUDE_FLAGS)
             auth = json.loads(checked([*cmd, "auth", "status"], options))
             require(auth["loggedIn"] is True and auth["authMethod"] == "claude.ai" and auth["apiProvider"] == "firstParty")
         require(not any(work.iterdir()))

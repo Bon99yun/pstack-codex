@@ -4,12 +4,12 @@
 
 **[Bon99yun/pstack-codex](https://github.com/Bon99yun/pstack-codex)**는 [Lauren Tan(poteto)의 pstack 0.15.51](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack/README.md)을 OpenAI Codex CLI용으로 이식한 비공식 플러그인입니다. 터미널에서 개발하는 사람이 낯선 코드의 흐름을 따라가거나 버그를 재현하고 수정 결과를 검증할 때, 매번 Cursor용 지침을 Codex에 맞게 다시 쓰는 수고를 덜려고 만들었습니다. Cursor나 OpenAI가 운영하는 프로젝트는 아닙니다.
 
-저장소 루트의 [원본 pstack](../pstack/)은 그대로 두고 [마켓플레이스](../.agents/plugins/marketplace.json)에는 [codex/pstack](pstack/)만 등록했습니다. **0.15.51-codex.15**에서 달라진 점은 다음과 같습니다.
+저장소 루트의 [원본 pstack](../pstack/)은 그대로 두고 [마켓플레이스](../.agents/plugins/marketplace.json)에는 [codex/pstack](pstack/)만 등록했습니다. **0.15.51-codex.16**에서 달라진 점은 다음과 같습니다.
 
 - [원본](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)의 스킬 60개(원칙 24개 포함), 플레이북 22개, 에이전트 두 역할의 지침을 유지했습니다. 호출명과 하위 에이전트 도구를 Codex에 맞췄고, 위임은 현재 세션의 권한과 승인 조건을 따릅니다. [파일별 대조 결과](docs/pstack-fidelity.md)와 [pstack MIT 라이선스](pstack/LICENSE)를 확인할 수 있습니다.
 - [Cursor Team Kit의 `deslop`](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md)을 [별도 MIT 고지](pstack/skills/deslop/LICENSE)와 함께 포함해 총 **61개**입니다. 커밋을 요청하면 스테이징한 변경을 검토하고 최종 상태에서 관련 검사를 다시 실행합니다.
 - [선택형 실행기](pstack/RUNS.md)는 승인한 쓰기 작업을 별도 Git worktree에 두고 체크포인트에서 대기 작업을 재개합니다.
-- `arena`는 문맥 격리나 다른 공급자의 참여를 확인할 수 없으면 익명 판정을 보류합니다. 별도 [macOS 격리 심사](docs/arena.md)는 공개 가능한 Python 정수식이나 단일 함수만 받습니다. 전송마다 사용자가 내용을 확인하고 승인해야 하며 모델 사용료가 발생할 수 있습니다.
+- `arena`는 문맥 격리나 다른 공급자의 참여를 확인할 수 없으면 익명 판정을 보류합니다. 별도 [macOS·Ubuntu x86-64 격리 심사](docs/arena.md)는 공개 가능한 Python 정수식이나 단일 함수만 받습니다. 전송마다 사용자가 내용을 확인하고 승인해야 하며 모델 사용료가 발생할 수 있습니다.
 
 ## 문제에 맞는 스킬 고르기
 
@@ -32,7 +32,7 @@
 
 ## 설치
 
-Git과 `codex plugin`을 지원하는 CLI가 필요합니다. `CODEX_HOME`을 지정했다면 설치·진단·실행에 같은 절대 경로를 유지하세요. macOS의 Codex CLI 0.177.4에서 검증했습니다. 아래 명령은 기본 브랜치 `main`에서 설치합니다. `pstack-codex` 브랜치에서 설치하려면 첫 명령 끝에 `--ref pstack-codex`를 붙이세요.
+Git과 `codex plugin`을 지원하는 CLI가 필요합니다. `CODEX_HOME`을 지정했다면 설치·진단·실행에 같은 절대 경로를 유지하세요. 아래 명령은 기본 브랜치 `main`에서 설치합니다. Ubuntu x86-64에서 외부 심사를 사용하려면 [지원하는 CLI 버전과 격리 요건](docs/arena.md)을 먼저 확인하세요.
 
 ```sh
 codex plugin marketplace add Bon99yun/pstack-codex
@@ -46,7 +46,7 @@ codex plugin list --marketplace pstack-codex
 plugin_root=$(codex plugin add pstack@pstack-codex --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["installedPath"])')
 ```
 
-로컬 복제본을 사용한다면 아래 방법만 실행하세요. `pstack-codex` 브랜치를 복제하려면 `git clone` 뒤에 `--branch pstack-codex`를 추가하세요. 이미 .15가 있는 복제본은 그 루트에서 `marketplace add`부터 시작합니다.
+로컬 복제본을 사용한다면 아래 방법만 실행하세요. 이미 `.16` 복제본이 있다면 그 루트에서 `marketplace add`부터 시작합니다.
 
 ```sh
 git clone --single-branch https://github.com/Bon99yun/pstack-codex.git
@@ -91,10 +91,10 @@ $pstack:poteto-mode src/parser.py의 입력 오류를 고쳐 테스트하고 그
 
 ## 동작과 한계
 
-.12에서 추가한 자식별 결과 추적, CLI 계약 검사, 부하에 따른 병렬 실행, 토큰 사전 예약과 별도 평가 도구를 유지합니다. .13은 스킬 원문과 독립 실행·심사 절차를 복원했습니다. .14는 직접 자식이 부모에게 보낸 메시지를 중첩 위임으로 잘못 판정하던 오류를 고쳤습니다. .15에서는 `arena`가 공유 문맥에서 익명 심사를 보류합니다.
+.12에서 추가한 자식별 결과 추적, CLI 계약 검사, 부하에 따른 병렬 실행, 토큰 사전 예약과 별도 평가 도구를 유지합니다. .13은 스킬 원문과 독립 실행·심사 절차를 복원했습니다. .14는 직접 자식이 부모에게 보낸 메시지를 중첩 위임으로 잘못 판정하던 오류를 고쳤습니다. .15부터 `arena`는 공유 문맥에서 익명 심사를 보류합니다. .16에서는 Ubuntu x86-64에서도 사용자가 승인한 격리 심사를 실행할 수 있습니다.
 
 - [스킬](pstack/skills/) 중 원칙 24개를 포함한 59개는 명시 호출 전용입니다. `setup-pstack`과 `deslop`은 Codex가 설명을 보고 선택할 수 있습니다. [22개 플레이북](pstack/skills/poteto-mode/playbooks/)은 `poteto-mode`의 지침에 따라 읽습니다. `setup-pstack`은 사용 가능한 모델과 추론 강도를 확인한 뒤 세션용 역할 표를 제시합니다. 사용자가 저장을 승인하면 기존 파일을 백업하고 프로젝트 `AGENTS.md`의 해당 구역만 갱신합니다.
-- [실행 규칙](pstack/CODEX.md)과 호스트 지침이 허용하면 선택한 스킬이 요구하는 위임을 수행합니다. 사용자 금지, 상위 지침, 별도 명시 요청 요건, 도구·모델·권한 제한을 지킵니다. `swarm`은 가능한 독립 작업을 먼저 함께 시작합니다. `arena`는 독립 후보를 모은 뒤 심사자의 격리와 별도 공급자를 확인합니다. 네이티브 자식은 새 문맥에서도 명단과 파일을 조회할 수 있습니다. 검증이 불가능하면 그 사유와 빠진 판정을 밝힙니다. 사용자가 [별도 macOS 심사](docs/arena.md)를 승인해도 일반 스킬 호출은 외부 CLI를 시작하지 않습니다. 누락된 독립 검증은 미확인으로 남기고 허용된 나머지 작업을 계속합니다. 이미 시작한 쓰기는 중단 여부와 잔여 변경을 먼저 확인합니다.
+- [실행 규칙](pstack/CODEX.md)과 호스트 지침이 허용하면 선택한 스킬이 요구하는 위임을 수행합니다. 사용자 금지, 상위 지침, 별도 명시 요청 요건, 도구·모델·권한 제한을 지킵니다. `swarm`은 가능한 독립 작업을 먼저 함께 시작합니다. `arena`는 독립 후보를 모은 뒤 심사자의 격리와 별도 공급자를 확인합니다. 네이티브 자식은 새 문맥에서도 명단과 파일을 조회할 수 있습니다. 검증이 불가능하면 그 사유와 빠진 판정을 밝힙니다. 사용자가 [별도 macOS·Linux 심사](docs/arena.md)를 승인해도 일반 스킬 호출은 외부 CLI를 시작하지 않습니다. 누락된 독립 검증은 미확인으로 남기고 허용된 나머지 작업을 계속합니다. 이미 시작한 쓰기는 중단 여부와 잔여 변경을 먼저 확인합니다.
 - 작업 경로는 로드된 `SKILL.md` 기준입니다. 프로젝트 스킬은 `.agents/skills/`, 사용자가 지정한 개인 스킬은 `~/.agents/skills/`에 둡니다. 적용되는 AGENTS.md와 하위 폴더의 AGENTS.override.md를 확인합니다. Codex 설정의 프로젝트 경계와 Git 루트가 다를 수 있습니다. 기록은 현재 대화, 사용자가 지정한 자료와 허용된 프로젝트 기록으로 한정합니다. 전역 대화 저장소를 훑지 않습니다.
 - 설치나 호출로 감시 작업, 외부 전송, 커밋, PR, 병합, 배포를 시작하지 않습니다. 쓰기와 외부 작업은 요청과 현행 권한 안에서만 진행합니다. 이 규칙은 모델 지시입니다. 권한을 강제하는 경계는 호스트의 승인과 샌드박스입니다.
 - 전용 클라우드 실행과 자동 예약, 공급자별 고정 모델 배정, Benny 자동화 템플릿은 등록하지 않습니다. `make-bot-ui`는 사용자가 지정한 웹훅 또는 로컬 모의 서버로 작업합니다. 실제 네트워크, 모델, 화면 제어와 계정 권한에 따라 가능한 검증이 달라집니다.
@@ -304,7 +304,7 @@ macOS용 공식 Node 배포본은 npm을 실행하기 전에 `/System/Library/Op
 
 ### 체크포인트 복구
 
-`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`부터 `.14`까지의 형식 2는 .15에서 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 예약 정보가 없는 이전 시도는 실제 사용량과 최종 통보 여부로 확인합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
+`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`부터 `.15`까지의 형식 2는 `.16`에서 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 예약 정보가 없는 이전 시도는 실제 사용량과 최종 통보 여부로 확인합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
 
 ```sh
 pstack_codex migrate "$plan"

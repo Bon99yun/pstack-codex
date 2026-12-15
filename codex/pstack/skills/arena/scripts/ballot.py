@@ -33,8 +33,8 @@ def unique(pairs):
     return obj
 
 
-def receive():
-    data = sys.stdin.buffer.readline(65537)
+def receive(stream=None):
+    data = (sys.stdin.buffer if stream is None else stream).readline(65537)
     require(len(data) <= 65536 and data.endswith(b"\n"))
     obj = json.loads(data.decode(), object_pairs_hook=unique)
     require(type(obj) is dict)

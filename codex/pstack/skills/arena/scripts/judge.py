@@ -40,12 +40,22 @@ def session(cmd, options):
             yield proc
             if not proc.stdin.closed:
                 proc.stdin.close()
-            require(proc.wait(timeout=5) == 0)
+            require(proc.wait(timeout=15 if sys.platform == "linux" else 5) == 0)
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, previous)
             if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGKILL)
+                if sys.platform == "linux":
+                    # A rejected stream may still be flushing its ephemeral
+                    # profile. Let bwrap reap its namespace before cleanup.
+                    proc.stdin.close()
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait(timeout=5)
 
 
 def send(proc, data):
@@ -97,6 +107,8 @@ def codex_turn(proc, thread, prompt, model):
                 for group in item["tools"]:
                     require(group["type"] == "namespace" and group["name"] in allowed)
                     require({t["name"] for t in group["tools"]} <= allowed[group["name"]])
+            elif item["type"] == "configuration_update" and sys.platform == "linux":
+                require(item == {"type": "configuration_update", "reasoning": {"effort": "low"}})
             else:
                 require(item["type"] in ("message", "reasoning"))
         elif method in ("item/started", "item/completed"):
@@ -185,11 +197,32 @@ def anthropic(cmd, options, prompt, model):
                 require(kind == "rate_limit_event")
 
 
+def confirm(message, expected):
+    if sys.platform != "linux":
+        emit(message)
+        require(receive() == expected)
+        return
+    isolate.clean_terminal()
+    # stdin may contain a file. Display and confirm both hashes on the
+    # controlling terminal, including when stdout is redirected.
+    with open("/dev/tty", "rb", buffering=0) as tty, open("/dev/tty", "wb") as display:
+        require(os.tcgetpgrp(tty.fileno()) == os.getpgrp())
+        display.write(encode(message) + b"\n")
+        display.flush()
+        require(ballot.receive(tty) == expected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--send-to", choices=isolate.CLIENTS)
     parser.add_argument("--model")
+    parser.add_argument("--check-client", choices=isolate.CLIENTS, help="Linux offline check with an empty profile")
     args = parser.parse_args()
+    if args.check_client:
+        require(args.send_to is None and args.model is None)
+        isolate.offline_check(args.check_client)
+        emit({"client": isolate.CLIENTS[args.check_client][-1], "login": "empty profile", "network": "isolated"})
+        return
     frame = receive()
     packet, indices = ballot.prepare(frame)
     if args.send_to is None and args.model is None:
@@ -201,17 +234,15 @@ def main():
     public = encode(packet)
     preview = {"vendor": vendor, "model": model, "packet": packet}
     challenge = digest(encode(preview))
-    emit({**preview, "approve_sha256": challenge})
-    require(receive() == {"approve": challenge})
+    confirm({**preview, "approve_sha256": challenge}, {"approve": challenge})
     judge = openai if vendor == "openai" else anthropic
     with isolate.client(vendor) as (cmd, options):
         answer, wire = judge(cmd, options, public.decode(), model)
     verdict = json.loads(answer, object_pairs_hook=ballot.unique)
     receipt = ballot.seal({"vendor": vendor, "verdict": verdict}, vendor, packet)
-    emit({"vendor": vendor, "model": model, "client": isolate.CLIENTS[vendor][-1], "verdict": verdict,
+    confirm({"vendor": vendor, "model": model, "client": isolate.CLIENTS[vendor][-1], "verdict": verdict,
           "input_sha256": digest(public), "input_bytes": len(public), "request_sha256": digest(wire),
-          "request_bytes": len(wire), **receipt})
-    require(receive() == receipt)
+          "request_bytes": len(wire), **receipt}, receipt)
     emit({"indices": indices})
 
 

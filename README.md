@@ -6,11 +6,11 @@
 
 We kept the 60 pstack skills (including 24 principles), 22 playbooks and two agent briefs. [Cursor Team Kit’s `deslop`](#credits-and-license) brings the total to **61 skills** and adds a staged patch review before each authorized commit.
 
-The port uses Codex tools and permissions for subagents. An optional launcher adds Git worktrees and checkpoints. In **0.15.51-codex.15**, `arena` requires both isolation and a different provider for a blind verdict. See [workflows and limits](#workflows-and-launcher).
+The port uses Codex tools and permissions for subagents. An optional launcher adds Git worktrees and checkpoints. Version **0.15.51-codex.16** adds Ubuntu x86-64 support for isolated `arena` reviews by a different provider. See [workflows and limits](#workflows-and-launcher).
 
 ## Install and verify
 
-You need Git, access to GitHub, and a working Codex CLI with [plugin commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli). The commands below install the Codex plugin from `main`, the default branch. To use the [Codex marketplace](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/.agents/plugins/marketplace.json) from the [`pstack-codex` branch](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md), append `--ref pstack-codex` to the first command.
+You need Git, access to GitHub, and a working Codex CLI with [plugin commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli). The commands below install the plugin from the [Codex marketplace](.agents/plugins/marketplace.json) on `main`, the default branch.
 
 ```sh
 codex plugin marketplace add Bon99yun/pstack-codex
@@ -91,7 +91,7 @@ codex plugin marketplace remove pstack-codex
 
 Version `.13` restores the original workflows and includes the `.12` launcher updates. In `.14`, a direct child can message its parent without triggering a false nested delegation warning. The parent still needs separate evidence of result delivery.
 
-In `.15`, `arena` reports a missing blind verdict if isolation or the other provider cannot be verified. A fresh native child can still read the project or list its peers. The plugin does not initiate external model reviews. For approved public Python integer expressions or single functions, a user can separately preview the exact material and authorize one isolated macOS review. This can incur model charges. Check [the protocol, supported clients and limits (Korean)](codex/docs/arena.md) before sending anything. Never submit private code or infer complete anonymity from a score.
+In `.16`, `arena` reports a missing blind verdict if isolation or the other provider cannot be verified. A fresh native child can still read the project or list its peers. The plugin does not initiate external model reviews. For approved public Python integer expressions or single functions, a user can separately preview the exact material and authorize one isolated macOS or Ubuntu x86-64 review. This can incur model charges. Check [the protocol, supported clients and limits (Korean)](codex/docs/arena.md) before sending anything. Never submit private code or infer complete anonymity from a score.
 
 | Feature | What to check |
 |---|---|
@@ -103,7 +103,7 @@ In `.15`, `arena` reports a missing blind verdict if isolation or the other prov
 | Code cleanup | Opt-in model tests check the choice of `deslop`, safe edits, retesting, local commit verification and requests that authorize no changes. |
 | Paired evaluation | Compare all 61 fixed tasks with and without the inline skill. Reports separate exact scores, limited secondary checks, elapsed time, tokens and missing evidence. |
 
-With a reviewed local `.15` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
+With a reviewed local `.16` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
 
 ```sh
 (
