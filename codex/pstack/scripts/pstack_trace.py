@@ -247,6 +247,11 @@ class Trace:
                     self.finals[tid] = item["text"]
             return
         if tid != self.parent:
+            # A direct child's send_message to /root is activity, never proof of delivery.
+            if (kind == "subAgentActivity" and item.get("kind") == "interacted"
+                    and item.get("agentThreadId") == self.parent and item.get("agentPath") == "/root"):
+                self.add("activity", id=tid, path=None, status="interacted", target=self.parent)
+                return
             self.invalid("nested_activity")
             return
         if kind == "subAgentActivity":

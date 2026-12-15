@@ -191,6 +191,43 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
                 self.call("wait", ["a"], {"a": state})
             self.assertTrue(self.report()["verified"])
 
+    def test_child_contacting_parent_is_neither_a_spawn_nor_a_receipt(self):
+        for acknowledge in (False, True):
+            with self.subTest(acknowledge=acknowledge):
+                self.setUp()
+                self.spawn()
+                self.trace.observe("item/completed", {
+                    "threadId": "a", "turnId": "t-a",
+                    "item": {"type": "subAgentActivity", "id": "update", "kind": "interacted",
+                             "agentThreadId": "parent", "agentPath": "/root"}})
+                self.finish()
+                self.call("wait", [])
+                if acknowledge:
+                    receipt = self.trace.deliver("a", "p")["receipt"]
+                    self.trace.deliver("a", "p", receipt)
+                result = self.report()
+                self.assertEqual(result["diagnostics"], [])
+                self.assertEqual(len(result["children"]), 1)
+                self.assertEqual(result["verified"], acknowledge)
+                self.assertEqual("no_receipt" in result["children"][0]["diagnostics"], not acknowledge)
+
+    def test_other_child_activity_still_invalidates_trace(self):
+        for kind, target, path in (("started", "parent", "/root"), ("interrupted", "parent", "/root"),
+                                   ("interacted", "other", "/root"), ("interacted", "parent", "/root/b"),
+                                   ("started", "grandchild", "/root/a/nested")):
+            with self.subTest(kind=kind, target=target, path=path):
+                self.setUp()
+                self.spawn()
+                self.trace.observe("item/completed", {
+                    "threadId": "a", "turnId": "t-a",
+                    "item": {"type": "subAgentActivity", "id": "activity", "kind": kind,
+                             "agentThreadId": target, "agentPath": path}})
+                self.finish()
+                self.call("wait", ["a"], {"a": {"status": "completed", "message": "answer"}})
+                result = self.report()
+                self.assertIn("nested_activity", result["diagnostics"])
+                self.assertFalse(result["verified"])
+
     def test_ambiguous_paths_results_or_missing_roles(self):
         for problem in ("same-path", "same-message", "no-role", "repeat", "conflicting-error"):
             with self.subTest(problem=problem):

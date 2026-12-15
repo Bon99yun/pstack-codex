@@ -90,7 +90,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.12"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.13"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -107,7 +107,8 @@ class Project:
         for version, revision in ((7, "75507798e71046d609abfc3b1e026edbcfbdc2ac"),
                                   (10, "1fca0a34c9d84c60d8255e54cf8e6c07bfcb34d3"),
                                   (11, "66379cc0ea32e6ea7a5115e74da4ba59351e5947"),
-                                  (12, "38d8123a861ac64ba4772dbefa5eb7c19a3f1123")):
+                                  (12, "38d8123a861ac64ba4772dbefa5eb7c19a3f1123"),
+                                  (13, "f3c1f7981b4502644268f01b329c200b77b77bf4")):
             archive = subprocess.check_output(
                 ["git", "archive", revision, ".agents/plugins/marketplace.json", "codex/pstack"],
                 cwd=port.HERE.parent, env=self.env)
@@ -127,7 +128,7 @@ class Project:
                 assert not old_path.exists()
             shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
-        print("isolated .7, .10, .11 and .12 discovery passed, refreshing the local marketplace in place", flush=True)
+        print("isolated .7, .10, .11, .12 and .13 discovery passed, refreshing the local marketplace in place", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -354,11 +355,17 @@ def check_traces(project):
         tasks = ["ledger"] if failure else list(roles)
         labels, received, requests = {}, [], []
         completed = threading.Event()
+        progress = threading.Event()
 
         def respond(body):
             payload = json.dumps(body["input"])
             for name, (_, marker) in roles.items():
                 if marker in payload:
+                    if not failure and name == "ledger" and not progress.is_set():
+                        progress.set()
+                        return {"type": "function_call", "namespace": "collaboration", "name": "send_message",
+                                "id": "progress", "call_id": "progress",
+                                "arguments": json.dumps({"target": "/root", "message": "ledger in progress"})}
                     if failure and name in labels:
                         return None
                     assert name not in labels
@@ -370,8 +377,10 @@ def check_traces(project):
             i = len(requests)
             if i <= len(tasks):
                 name = tasks[i - 1]
-                args = {"task_name": name, "agent_type": roles[name][0], "fork_turns": "none",
-                            "message": "Return the one-time value without any other action."}
+                message = "Return the one-time value without any other action."
+                if not failure and name == "ledger":
+                    message = "Send a progress update to the parent first. " + message
+                args = {"task_name": name, "agent_type": roles[name][0], "fork_turns": "none", "message": message}
                 return {"type": "function_call", "namespace": "collaboration", "name": "spawn_agent",
                         "id": f"f{i}", "call_id": f"call{i}", "arguments": json.dumps(args)}
             if i == len(tasks) + 1:
@@ -416,6 +425,9 @@ if (body.receipt) {{
         log, = [json.loads(line) for line in trace.splitlines() if line.startswith('{"event": "native_summary"')]
         if not failure:
             assert path.stat().st_mode & 0o077 == 0
+            ledger, = [c["id"] for c in log["children"] if c["path"] == "/root/ledger"]
+            updates = [e["id"] for e in log["facts"] if e["op"] == "activity" and e.get("target") == log["parent"]]
+            assert updates == [ledger]
             replay = subprocess.run([sys.executable, project.entry.with_name("pstack_trace.py")],
                                     input=trace, text=True, cwd=project.root, env=project.env, timeout=5,
                                     capture_output=True, check=True)
@@ -936,7 +948,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11 and .12 releases")
+    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12 and .13 releases")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

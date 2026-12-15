@@ -4,7 +4,7 @@
 
 Use pstack to trace unfamiliar code before editing it, reproduce a bug, or check what a change could break before merging. This unofficial port of [Lauren Tan’s pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) has **61 skills**. You can invoke all of them by name. The local build preserves the source invocation policy. Codex can also suggest `setup-pstack` and `deslop`. The other 59 require an explicit call.
 
-This branch provides **0.15.51-codex.13**. Check your installed version before using the [restored workflows and launcher features](#workflows-and-launcher).
+This branch provides **0.15.51-codex.14**. Check your installed version before using the [restored workflows and launcher features](#workflows-and-launcher).
 
 ## Install and verify
 
@@ -72,7 +72,7 @@ codex plugin marketplace remove pstack-codex
 
 ## Workflows and launcher
 
-Version `.13` restores the original workflows and includes the `.12` launcher updates.
+Version `.13` restores the original workflows and includes the `.12` launcher updates. In `.14`, a direct child can message its parent without triggering a false nested delegation warning. The parent still needs separate evidence of result delivery.
 
 | Feature | What to check |
 |---|---|
@@ -84,7 +84,7 @@ Version `.13` restores the original workflows and includes the `.12` launcher up
 | Code cleanup | Opt-in model tests check the choice of `deslop`, safe edits, retesting, local commit verification and requests that authorize no changes. |
 | Paired evaluation | Compare all 61 fixed tasks with and without the inline skill. Reports separate exact scores, limited secondary checks, elapsed time, tokens and missing evidence. |
 
-With a reviewed local `.13` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
+With a reviewed local `.14` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
 
 ```sh
 (
