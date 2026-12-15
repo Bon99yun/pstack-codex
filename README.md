@@ -1,6 +1,6 @@
 # pstack for Codex CLI
 
-[한국어 안내서](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md) · [Codex plugin source](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack) · [All skills](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack/skills)
+[한국어 안내서](codex/README.md) · [Codex plugin source](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack) · [All skills](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack/skills)
 
 Use pstack to trace unfamiliar code before editing it, reproduce a bug, or check what a change could break before merging. This unofficial port of [Lauren Tan’s pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) has **61 skills**. You can invoke all of them by name. The local build preserves the source invocation policy. Codex can also suggest `setup-pstack` and `deslop`. The other 59 require an explicit call.
 
@@ -8,10 +8,10 @@ This branch provides **0.15.51-codex.14**. Check your installed version before u
 
 ## Install and verify
 
-You need Git, access to GitHub, and a working Codex CLI with [plugin commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli). Keep **`--ref pstack-codex`** to select the [Codex marketplace](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/.agents/plugins/marketplace.json). Without it, the CLI follows the default branch. The `main` branch contains the original Cursor collection and lacks the Codex plugin.
+You need Git, access to GitHub, and a working Codex CLI with [plugin commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli). The commands below install the Codex plugin from `main`, the default branch. To use the [Codex marketplace](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/.agents/plugins/marketplace.json) from the [`pstack-codex` branch](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md), append `--ref pstack-codex` to the first command.
 
 ```sh
-codex plugin marketplace add Bon99yun/pstack-codex --ref pstack-codex
+codex plugin marketplace add Bon99yun/pstack-codex
 codex plugin add pstack@pstack-codex
 codex plugin list --marketplace pstack-codex
 ```

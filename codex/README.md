@@ -18,17 +18,17 @@
 
 ## 설치
 
-`codex plugin`을 지원하는 CLI가 필요합니다. `CODEX_HOME`을 지정했다면 설치·진단·실행에 같은 절대 경로를 유지하세요. macOS의 Codex CLI 0.177.4에서 검증했습니다. **기본 브랜치와 다른 `pstack-codex` 브랜치를 지정**하세요.
+`codex plugin`을 지원하는 CLI가 필요합니다. `CODEX_HOME`을 지정했다면 설치·진단·실행에 같은 절대 경로를 유지하세요. macOS의 Codex CLI 0.177.4에서 검증했습니다. 아래 명령은 기본 브랜치 `main`에서 Codex 플러그인을 설치합니다. `pstack-codex` 브랜치에서 설치하려면 첫 명령 끝에 `--ref pstack-codex`를 붙이세요.
 
 ```sh
-codex plugin marketplace add Bon99yun/pstack-codex --ref pstack-codex
+codex plugin marketplace add Bon99yun/pstack-codex
 plugin_root=$(codex plugin add pstack@pstack-codex --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["installedPath"])')
 ```
 
-로컬 복제본을 사용한다면 아래 방법만 실행하세요. 이미 .14가 있는 복제본은 그 루트에서 `marketplace add`부터 시작합니다.
+로컬 복제본을 사용한다면 아래 방법만 실행하세요. `pstack-codex` 브랜치를 복제하려면 `git clone` 뒤에 `--branch pstack-codex`를 추가하세요. 이미 .14가 있는 복제본은 그 루트에서 `marketplace add`부터 시작합니다.
 
 ```sh
-git clone --branch pstack-codex --single-branch https://github.com/Bon99yun/pstack-codex.git
+git clone --single-branch https://github.com/Bon99yun/pstack-codex.git
 cd pstack-codex
 codex plugin marketplace add "$PWD"
 plugin_root=$(codex plugin add pstack@pstack-codex --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["installedPath"])')
@@ -454,7 +454,7 @@ Mac의 `auto`·`full`·`push`는 [병렬 실행기](mac_ci.py)로 CPU 유휴율�
 
 **배포 순서.** `bash codex/ci.sh full`을 통과한 커밋을 먼저 개인 포크의 `pstack-codex`에 푸시하세요. 그 커밋에 `pstack-codex-v1.2.3` 또는 `pstack-codex-v0.15.51-codex.10` 형식으로 버전 태그 하나만 만들어 푸시하고, 해당 SHA의 Ubuntu 세 작업이 모두 통과한 뒤 배포하세요. 워크플로는 태그 커밋이 구현 브랜치 이력에 있는지 확인합니다. 검사 명령은 태그나 릴리스를 만들지 않습니다.
 
-[push 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)는 기본 브랜치 `main`에 Codex 워크플로가 없어도 동작하고, [경로 필터](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons)는 태그에 적용되지 않습니다. 큰 diff는 GitHub의 비교 한도 때문에 자동 판정이 달라질 수 있습니다. OS 의존성이 생긴 파일은 워크플로의 `paths`와 [경로 테스트](test_ci.py)를 함께 갱신하세요. Ubuntu를 직접 요청할 때는 기본 브랜치의 버튼 대신 이미 등록된 워크플로 ID로 `gh workflow run 453643715 --repo Bon99yun/pstack-codex --ref pstack-codex`를 사용하고 해당 SHA의 실행을 확인하세요. 개인 Mac은 GitHub 러너로 등록하지 않습니다.
+Codex 워크플로는 `pstack-codex` 브랜치와 위 버전 태그의 [push 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)에만 자동으로 실행됩니다. [경로 필터](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons)는 태그에 적용되지 않습니다. 큰 diff는 GitHub의 비교 한도 때문에 자동 판정이 달라질 수 있습니다. OS 의존성이 생긴 파일은 워크플로의 `paths`와 [경로 테스트](test_ci.py)를 함께 갱신하세요. Ubuntu 검사를 직접 요청할 때는 `gh workflow run 453643715 --repo Bon99yun/pstack-codex --ref pstack-codex`를 사용하고 해당 SHA의 실행을 확인하세요. 개인 Mac은 GitHub 러너로 등록하지 않습니다.
 
 Ubuntu의 unit 작업은 공식 원본과 미러를 조회하고 소스별 diff, 플러그인 diff, 고정본 후보와 보고서를 14일간 artifact로 남깁니다. 로컬에서 검토 파일을 보관하려면 별도로 `python3 codex/sync.py --output "$review/source"`를 실행하세요. 원본 변화는 자동 커밋·병합·게시하지 않습니다.
 
