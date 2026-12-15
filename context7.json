@@ -1,0 +1,7 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "pstack for Codex CLI",
+  "description": "Bon99yun/pstack-codex is an unofficial port of Lauren Tan's pstack for Cursor. It brings 60 pstack skills for code exploration, debugging and review to Codex CLI, plus Cursor Team Kit's deslop for staged changes.",
+  "folders": ["codex/pstack", "codex/docs"],
+  "excludeFolders": ["codex/pstack/skills/create-verification-skill/references/feature-map-example"]
+}
