@@ -1,5 +1,7 @@
 # pstack 원문과 Codex 이식본 비교
 
+> 아래 표와 수치는 .13 당시의 기록이다. .15의 `arena`는 공유 문맥 노출을 확인하면 익명 심사를 보류한다. [현재 심사 절차와 확인 범위](arena.md)를 참조한다.
+
 2026년 12월 15일 Mac에서 확인한 `0.15.51-codex.13`의 기록이다. 비교 기준은 [cursor/plugins의 고정 커밋](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack), [같은 커밋의 Team Kit deslop](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md), 이 브랜치의 `38d8123a861ac64ba4772dbefa5eb7c19a3f1123`이다. 공통 지시와 개별 차이를 현재 파일 및 Git 객체로 대조했다.
 
 **선택한 스킬이 정한 역할과 순서로 진행한다.** `swarm`은 독립된 작업을 먼저 시작하고 전원의 결과를 회수한다. `arena`는 동일한 과제를 서로 보지 못하는 후보에게 맡기고 새 심사자에게 작성자를 가린 결과를 준다. `poteto-mode`는 원칙을 읽고 작업을 분해하며 허용된 범위에서 완료 조건까지 진행한다. 관리 실행기나 일괄적인 자체 심사가 이 과정을 대신하지 않는다.

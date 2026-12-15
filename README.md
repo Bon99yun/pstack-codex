@@ -4,7 +4,7 @@
 
 Use pstack to trace unfamiliar code before editing it, reproduce a bug, or check what a change could break before merging. This unofficial port of [Lauren Tan’s pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) has **61 skills**. You can invoke all of them by name. The local build preserves the source invocation policy. Codex can also suggest `setup-pstack` and `deslop`. The other 59 require an explicit call.
 
-This branch provides **0.15.51-codex.14**. Check your installed version before using the [restored workflows and launcher features](#workflows-and-launcher).
+This branch provides **0.15.51-codex.15**. Check your installed version before using the [restored workflows and launcher features](#workflows-and-launcher).
 
 ## Install and verify
 
@@ -47,7 +47,7 @@ This workflow uses Git and a bundled Python 3.9+ helper with no third-party depe
 
 ## Permissions and optional tools
 
-Codex provides [skill invocation](https://learn.chatgpt.com/docs/build-skills) and [sandbox and approval controls](https://learn.chatgpt.com/docs/permissions). This fork’s [workflow instructions](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/pstack/CODEX.md) preserve the selected skill’s [delegation](https://learn.chatgpt.com/docs/agent-configuration/subagents) steps when the host allows them. For instance, `swarm` launches independent workers before waiting and `arena` gives separate candidates to a fresh judge. A prohibition or a requirement for your direct authorization takes priority. A blocked judge must be reported as missing. A read-only prompt guides the agent. Use a read-only sandbox to prevent writes to your project. Review scripts and tests before allowing them to run.
+Codex provides [skill invocation](https://learn.chatgpt.com/docs/build-skills) and [sandbox and approval controls](https://learn.chatgpt.com/docs/permissions). This fork’s [workflow instructions](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/pstack/CODEX.md) preserve the selected skill’s [delegation](https://learn.chatgpt.com/docs/agent-configuration/subagents) steps when the host allows them. For instance, `swarm` launches independent workers before waiting and `arena` withholds candidates when a judge could see project files, instructions, agent names or previous answers. A prohibition or a requirement for your direct authorization takes priority. A blocked judge must be reported as missing. A read-only prompt guides the agent. Use a read-only sandbox to prevent writes to your project. Review scripts and tests before allowing them to run.
 
 Basic skills need no Python setup or project roles. The optional [managed launcher](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/pstack/RUNS.md) can test approved changes in separate Git worktrees and resume pending tasks from a checkpoint. It requires POSIX, Git and Python 3.9+. See [launcher setup with uv (Korean)](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md#실행기-찾기와-진단) for dependencies.
 
@@ -74,6 +74,8 @@ codex plugin marketplace remove pstack-codex
 
 Version `.13` restores the original workflows and includes the `.12` launcher updates. In `.14`, a direct child can message its parent without triggering a false nested delegation warning. The parent still needs separate evidence of result delivery.
 
+In `.15`, `arena` reports a missing blind verdict if isolation or the other provider cannot be verified. A fresh native child can still read the project or list its peers. The plugin does not initiate external model reviews. For approved public Python expressions and single functions, a user can separately preview and authorize one isolated macOS review. Check [the protocol, supported clients and limits (Korean)](codex/docs/arena.md) before sending anything. Never submit private code or infer complete anonymity from a score.
+
 | Feature | What to check |
 |---|---|
 | Original workflows | All 60 pstack skills, 24 principles within them, 22 playbooks and both agent briefs come from the pinned Cursor source. Team Kit supplies `deslop`. See the [file comparison in Korean](codex/docs/pstack-fidelity.md). |
@@ -84,7 +86,7 @@ Version `.13` restores the original workflows and includes the `.12` launcher up
 | Code cleanup | Opt-in model tests check the choice of `deslop`, safe edits, retesting, local commit verification and requests that authorize no changes. |
 | Paired evaluation | Compare all 61 fixed tasks with and without the inline skill. Reports separate exact scores, limited secondary checks, elapsed time, tokens and missing evidence. |
 
-With a reviewed local `.14` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
+With a reviewed local `.15` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
 
 ```sh
 (

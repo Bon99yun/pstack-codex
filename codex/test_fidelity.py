@@ -1,9 +1,14 @@
 """Compare the shipped behavior directly to the official Git objects, not the mirror."""
 import json
 import re
+import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
+from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import guidance
 import port
@@ -181,6 +186,79 @@ class Fidelity(unittest.TestCase):
             changes = list(verify.distribution_issues(two))
             self.assertEqual(len(changes), 2)
             self.assertTrue(all("invocation policy" in change for change in changes))
+
+    def test_arena_refuses_shared_judge_context(self):
+        skill = port.DEST / "skills/arena/SKILL.md"
+        phase = skill.read_text().split("## Phase C:")[1].split("## Phase D:")[0]
+        for rule in ("list_agents", "do not spawn a judge", "cross-vendor judge skipped",
+                     "not a security boundary", "scripts/ballot.py", "scripts/judge.py", "before revealing"):
+            self.assertIn(rule, phase)
+        self.assertIn("Except for blind reviews", (port.DEST / "CODEX.md").read_text())
+        self.assertTrue((skill.parent / "scripts/ballot.py").is_file())
+
+    def test_arena_client_settings_are_mandatory_and_scoped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            port.build(root)
+            client = root / "skills/arena/scripts/isolate.py"
+            source = client.read_text()
+            self.assertEqual(list(verify.distribution_issues(root)), [])
+            for change in (source.replace(verify.ARENA_ENV, ""), source + verify.ARENA_ENV,
+                           source.replace('CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY="0"'),
+                           source + "print(CLAUDE_CODE_TASK_LIST_ID)", source + 'run("claude --print")'):
+                client.write_text(change)
+                self.assertTrue(list(verify.distribution_issues(root)))
+            client.write_text(source)
+            (root / "other.py").write_text(verify.ARENA_ENV)
+            self.assertEqual(list(verify.distribution_issues(root)), ["unsupported instructions: other.py"])
+
+    def test_arena_client_rejects_misrouting_actions_and_shared_access(self):
+        with patch.object(sys, "path", sys.path.copy()):
+            sys.path.insert(0, str(port.DEST / "skills/arena/scripts"))
+            import judge
+
+        def stream(messages):
+            return SimpleNamespace(stdin=BytesIO(), stdout=BytesIO(b"".join(judge.encode(m) + b"\n" for m in messages)))
+
+        def item(kind, **data):
+            return {"method": "item/completed", "params": {"item": {"type": kind, **data}}}
+
+        first = [item("userMessage", content=[{"type": "text", "text": "public"}]),
+                 item("agentMessage", text="checked"), {"method": "rawResponse/completed", "params": {}},
+                 {"method": "turn/completed", "params": {"turn": {"status": "completed"}}},
+                 {"id": 1, "result": {"thread": {"id": "t", "model": "m", "modelProvider": "openai", "ephemeral": True}}}]
+        self.assertEqual(judge.codex_turn(stream(first), "t", "public", "m")[0], "checked")
+        for events in (first[1:], [*first[:1], *first], [item("commandExecution"), *first],
+                       [{"method": "model/rerouted", "params": {}}, *first],
+                       [{"method": "rawResponseItem/completed", "params": {"item": {"type": "function_call"}}}, *first],
+                       [*first[:-1], {"id": 1, "result": {"thread": {"id": "t", "model": "m", "modelProvider": "other"}}}]):
+            with self.assertRaises(ValueError):
+                judge.codex_turn(stream(events), "t", "public", "m")
+
+        init = {"type": "system", "subtype": "init", "session_id": "s", "tools": [], "mcp_servers": [],
+                "plugins": [], "permissionMode": "dontAsk", "cwd": str(port.DEST)}
+        middle = [{"type": "user", "message": {"content": "public"}},
+                  {"type": "assistant", "session_id": "s", "message": {"model": "m", "content": [{"type": "text"}]}}]
+        result = {"type": "result", "session_id": "s", "subtype": "success", "is_error": False, "num_turns": 1,
+                  "modelUsage": {"m": {}}, "result": "checked"}
+
+        def run(start, end):
+            with patch.object(judge, "session", return_value=nullcontext(stream([start, *middle, end]))):
+                return judge.anthropic([], {"cwd": port.DEST}, "public", "m")[0]
+
+        self.assertEqual(run(init, result), "checked")
+        for change in ({"tools": ["Read"]}, {"mcp_servers": ["context"]}, {"plugins": [{"name": "other"}]}, {"cwd": "/"}):
+            with self.assertRaises(ValueError):
+                run({**init, **change}, result)
+        for change in ({"session_id": "other"}, {"modelUsage": {"other": {}}}, {"num_turns": 2}):
+            with self.assertRaises(ValueError):
+                run(init, {**result, **change})
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(judge.isolate, "command", return_value=["/bin/cat"]):
+            root = Path(tmp)
+            (root / "tmp").mkdir()
+            with self.assertRaises(ValueError):
+                judge.isolate.probe([], {}, root)
 
     def test_native_lifecycle_and_evidence(self):
         skills = port.DEST / "skills"

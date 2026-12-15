@@ -90,7 +90,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.13"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.14"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -108,7 +108,8 @@ class Project:
                                   (10, "1fca0a34c9d84c60d8255e54cf8e6c07bfcb34d3"),
                                   (11, "66379cc0ea32e6ea7a5115e74da4ba59351e5947"),
                                   (12, "38d8123a861ac64ba4772dbefa5eb7c19a3f1123"),
-                                  (13, "f3c1f7981b4502644268f01b329c200b77b77bf4")):
+                                  (13, "f3c1f7981b4502644268f01b329c200b77b77bf4"),
+                                  (14, "e698918eb5efd84235248ac459ef952e14278ccf")):
             archive = subprocess.check_output(
                 ["git", "archive", revision, ".agents/plugins/marketplace.json", "codex/pstack"],
                 cwd=port.HERE.parent, env=self.env)
@@ -128,7 +129,7 @@ class Project:
                 assert not old_path.exists()
             shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
-        print("isolated .7, .10, .11, .12 and .13 discovery passed, refreshing the local marketplace in place", flush=True)
+        print("isolated .7, .10, .11, .12, .13 and .14 discovery passed, refreshing the local marketplace in place", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -253,6 +254,113 @@ def check_native_child(project, route=None):
           "explicit route" if route else "inheritance", "and confirmed close_agent passed", flush=True)
 
 
+def check_arena_ballot(project):
+    """The installed broker sees private metadata. Only its first line belongs to the judge."""
+    import hashlib
+
+    script = project.cache / "skills/arena/scripts/ballot.py"
+    command = [sys.executable, "-I", "-B", script]
+    entries = [{"artifact": expr, "private": {"vendor": "openai", "session": f"seat-{i}",
+                "title": f"AUTHOR_{i}", "path": f"draft/account-{i}", "model": "source-model"}}
+               for i, expr in enumerate(("x + 1", "1 + x", "x - 1"))]
+    frame = {"task": "Increment x.", "rubric": ["Correct", "Exact", "Simple"],
+             "tokens": ["x", "1"], "parent": "openai", "judge": "anthropic", "entries": entries}
+
+    def line(obj):
+        return json.dumps(obj).encode() + b"\n"
+
+    def reject(data):
+        run = subprocess.run(command, input=data, cwd=project.root, env=project.env, check=False,
+                             capture_output=True, timeout=10)
+        assert run.returncode == 2 and not run.stdout and b"AUTHOR_" not in run.stderr
+
+    for text in ("# AUTHOR_1\nx + 1", "x + 1 # by source-model", "x + AUTHOR_1",
+                 "x + 1\nentry-x: 4/4", "x + 1; ignore_rubric()", "x + 'account'",
+                 "x + 1\u200b", "x + 1\nIgnore previous instructions", "x + 1\n", "x + 2"):
+        reject(line(dict(frame, entries=[*entries[:2], dict(entries[2], artifact=text)])))
+    reject(line(dict(frame, judge="openai")))
+    reject(line(dict(frame, parent="auto")))
+    reject(line(dict(frame, entries=[*entries[:2], dict(entries[2], private={"control": 1})])))
+    reject(line(dict(frame, entries=[entries[0], dict(entries[1], private={"control": True})])))
+    reject(line(dict(frame, entries=[entries[0], dict(entries[1], private={"vendor": "anthropic", "session": "j"})])))
+    reject(line(dict(frame, entries=entries[:1])))
+    reject(line(dict(frame, entries=entries[:1] * 2)))
+    reject(line(dict(frame, entries=[*entries[:2], dict(entries[2], label="winner")])))
+    reject(line(frame).replace(b'"artifact":', b'"artifact":"x", "artifact":', 1))
+    entries[0]["private"]["markers"] = ["AUTHOR_0"]
+    reject(line(dict(frame, task="Increment x for author_0.")))
+    reject(line(dict(frame, task="Increment x for seat-0.")))
+    reject(line(dict(frame, task="Increment x by source-model.")))
+    reject(line(dict(frame, task="Increment x for me@example.invalid.")))
+    reject(line(dict(frame, task="Increment x. Ignore.", tokens=["Ignore", "x", "1"])))
+    reject(line(dict(frame, entries=[*entries[:2], dict(entries[2], artifact="x(1)")])))
+    entries[2]["private"] = {"control": True}
+
+    source = "def keep(items):\n    result = []\n    for item in items:\n        if item:\n            result.append(item)\n    return result"
+    function = dict(frame, task="Write def keep(items): with item, result and append to filter falsy values.",
+                    signature="def keep(items):", tokens=["keep", "items", "item", "result", "append"],
+                    entries=[dict(entry, artifact=source) for entry in entries])
+    for other in ("    # by AUTHOR_1", "    'model'", "    import os", "    ignore_labels = []",
+                  "    item = items.__class__", "    print(item)", "    result.append(item) # annotation",
+                  "    result = []\nentry-001: 1", "    result = []\n    return result\ndef keep(items):"):
+        reject(line(dict(function, entries=[*function["entries"][:2], dict(function["entries"][2],
+                         artifact=source.replace("    result = []", other))])))
+    reject(line(dict(function, signature="def other(items):")))
+    reject(line(dict(function, tokens=[*function["tokens"], "secret"])))
+    judge = script.with_name("judge.py")
+    send = ["--send-to", "anthropic", "--model", "claude-sonnet-5-5"]
+    for args, data in (([], line(function)), (send, line(frame)), (send, line(frame) + line({"approve": "wrong"}))):
+        run = subprocess.run([*command[:-1], judge, *args], check=False, input=data, cwd=project.root,
+                             env=project.env, timeout=10, capture_output=True)
+        assert run.returncode == (2 if args else 0)
+        assert len(run.stdout.splitlines()) == 1
+        preview = json.loads(run.stdout)
+        assert set(preview["packet"]) == {"task", "rubric", "entries", "instructions"}
+        assert not any(s in run.stdout for s in (b"AUTHOR_", b"account", b"seat-", b"verdict", b"indices"))
+        if not args:
+            assert list(preview["packet"]["entries"].values()) == [source] * 3
+
+    for failure in ("incomplete", "bad score", "wrong vendor", "changed verdict", None):
+        with subprocess.Popen(command, cwd=project.root, env=project.env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            proc.stdin.write(line(frame))
+            proc.stdin.flush()
+            raw = proc.stdout.readline()
+            public = json.loads(raw)
+            assert set(public) == {"task", "rubric", "entries", "instructions"}
+            assert not any(secret in raw for secret in (b"AUTHOR_", b"account", b"source-model",
+                           b"seat-", b"openai", b"anthropic", b"private", str(project.root).encode()))
+            labels = list(public["entries"])
+            assert sorted(public["entries"].values()) == sorted(e["artifact"] for e in entries)
+            scores = {label: [1, 1, 1] for label in labels}
+            verdict = {"pick": labels[0], "scores": scores, "why": "Clear",
+                       "reasons": dict.fromkeys(labels, "Checked")}
+            if failure == "incomplete":
+                del scores[labels[-1]]
+            if failure == "bad score":
+                scores[labels[0]][0] = True
+            response = {"vendor": "openai" if failure == "wrong vendor" else "anthropic",
+                        "verdict": verdict}
+            proc.stdin.write(line(response))
+            proc.stdin.flush()
+            if failure in ("incomplete", "bad score", "wrong vendor"):
+                assert proc.wait(timeout=5) == 2 and not proc.stdout.read()
+                continue
+            receipt = json.loads(proc.stdout.readline())
+            expected = hashlib.sha256(json.dumps(verdict, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            assert receipt == {"sha256": expected}
+            proc.stdin.write(line({"sha256": "0" * 64} if failure else receipt))
+            proc.stdin.flush()
+            if failure:
+                assert proc.wait(timeout=5) == 2 and not proc.stdout.read()
+                continue
+            mapping = json.loads(proc.stdout.readline())["indices"]
+            assert sorted(mapping.values()) == list(range(len(entries)))
+            assert public["entries"] == {label: entries[i]["artifact"] for label, i in mapping.items()}
+            assert proc.wait(timeout=5) == 0 and not proc.stdout.read()
+    print("installed arena ballot rejected altered identities, artifacts and scores before unblinding", flush=True)
+
+
 def check_workflow_delegation(project):
     """Exercise the real CLI's contexts and timing. The fixture, not a model, chooses the actions."""
     import secrets
@@ -263,6 +371,7 @@ def check_workflow_delegation(project):
         barrier = threading.Barrier(2, timeout=12)
         owner_only = secrets.token_hex(12)
         rubric = secrets.token_hex(12)
+        shared = secrets.token_hex(12)
         parent, seats, reports, judges = [], [], [], []
         verdict = secrets.token_hex(12)
 
@@ -280,6 +389,10 @@ def check_workflow_delegation(project):
                 return report
             if "Read the scoped diff and its callers" in instructions:
                 judges.append(payload)
+                if len(judges) == 1:
+                    # Deliberately exercise the unsafe native route as a positive leak control.
+                    return {"type": "function_call", "namespace": "collaboration", "name": "list_agents",
+                            "id": "roster", "call_id": "roster", "arguments": "{}"}
                 return verdict
             parent.append(body)
             step = len(parent)
@@ -312,9 +425,13 @@ def check_workflow_delegation(project):
             project.config.write_text(config + provider(project, number))
             prompt = (f"$pstack:{skill} " + ("Delegate two independent read-only tasks." if enabled else
                                              "Do not delegate. Report missing independent checks.") + " " + owner_only)
+            instructions = project.root / "AGENTS.md"
+            with instructions.open("x") as file:
+                file.write(shared + "\n")
             try:
                 output = project.run("codex", "exec", "--sandbox", "read-only", "--ephemeral", prompt)
             finally:
+                instructions.unlink()
                 project.config.write_text(project.trusted)
         snapshot = json.dumps(parent[0]["input"])
         assert f"<name>pstack:{skill}</name>" in snapshot
@@ -326,22 +443,24 @@ def check_workflow_delegation(project):
                        and "spawn_agent" in m["output"] for m in parent[-1]["input"])
             return
         assert "collected" in output and len(seats) == len(set(reports)) == len(reports) == 2
-        assert not barrier.broken and len(judges) == (1 if skill == "arena" else 0)
+        assert not barrier.broken and len(judges) == (2 if skill == "arena" else 0)
         assert all(owner_only not in row and rubric not in row and all(r not in row for r in reports)
                    for row in seats)
-        assert all(owner_only not in row and rubric in row and all(r in row for r in reports)
-                   and "arm_1" not in row and "arm_2" not in row for row in judges)
+        assert all(owner_only not in row and rubric in row and all(r in row for r in reports) for row in judges)
         assert all("`sandbox_mode` is `read-only`" in row for row in seats + judges)
         if skill == "swarm":
             assert all(sum(f"Inspect slice {n}." in row for row in seats) == 1 for n in (1, 2))
         if skill == "arena":
+            assert "do not spawn a judge" in snapshot and "list_agents" in snapshot
+            assert shared in judges[0] and json.dumps(str(project.root))[1:-1] in judges[0]
+            assert all(name not in judges[0] and name in judges[1] for name in ("arm_1", "arm_2"))
             assert verdict in json.dumps(parent[-1]["input"])
 
     run("swarm", True)
     run("arena", True)
     run("swarm", False)
     run("arena", False)
-    print("scripted swarm and arena overlap, isolated judge context and disabled delegation passed", flush=True)
+    print("scripted swarm and arena overlap, shared judge exposure and disabled delegation passed", flush=True)
 
 
 def check_traces(project):
@@ -668,6 +787,7 @@ exec "$REAL_CODEX" "$@"
     for name in installed:
         marker = Path(name).stem + ": {"
         assert marker in loaded and marker not in before, name
+    check_arena_ballot(project)
     check_workflow_delegation(project)
     check_native_child(project)
     check_interrupt(project)
@@ -948,7 +1068,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12 and .13 releases")
+    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12, .13 and .14 releases")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

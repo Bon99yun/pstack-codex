@@ -276,6 +276,13 @@ def expected_policy(name):
     return port.DISCOVERABLE if name in {"setup-pstack", "deslop"} else port.POLICY
 
 
+# Only this opt-in client adapter needs foreign settings. Pin the exact
+# restrictions and still check the rest of the script for foreign instructions.
+ARENA_ENV = '''            env.update(CLAUDE_CODE_TMPDIR=str(scratch),
+                       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
+'''
+
+
 def distribution_issues(root):
     root = root.resolve()
     names = {f.parent.name for f in (root / "skills").glob("*/SKILL.md")}
@@ -284,6 +291,10 @@ def distribution_issues(root):
             continue
         rel = file.relative_to(root)
         text = file.read_text()
+        if rel.as_posix() == "skills/arena/scripts/isolate.py":
+            if text.count(ARENA_ENV) != 1:
+                yield f"missing arena isolation settings: {rel}"
+            text = text.replace(ARENA_ENV, "", 1)
         # Compatibility variables exist inside plugin hooks only. Skill prose,
         # role prompts and ordinary command scripts cannot rely on that scope.
         if FOREIGN.search(text) or (rel.parts[0] != "hooks" and re.search(r"\bCLAUDE_PLUGIN_(ROOT|DATA)\b", text)):

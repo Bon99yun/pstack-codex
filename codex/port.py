@@ -24,7 +24,9 @@ BRIEFS = {
 # Only host code, role templates and the native protocol are maintained in place.
 NATIVE = {
     "CODEX.md", ".codex-plugin/plugin.json", "scripts/pstack_codex.py",
-    "skills/deslop/scripts/candidate.py", "skills/poteto-mode/scripts/worktree-audit.sh",
+    "skills/arena/scripts/ballot.py", "skills/arena/scripts/isolate.py", "skills/arena/scripts/judge.py",
+    "skills/deslop/scripts/candidate.py",
+    "skills/poteto-mode/scripts/worktree-audit.sh",
     "skills/poteto-mode/scripts/watch-pr/watch-pr", "skills/poteto-mode/scripts/watch-pr/start.ts",
     "skills/show-me-your-work/scripts/log.sh",
 }
