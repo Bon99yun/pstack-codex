@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "task_id": {"type": "string"},
+    "status": {"type": "string", "enum": ["PASS", "ISSUES", "BLOCKED"]},
+    "summary": {"type": "string"},
+    "evidence": {"type": "array", "items": {"type": "string"}},
+    "findings": {"type": "array", "items": {"type": "string"}},
+    "decisions": {"type": "array", "items": {"type": "string"}},
+    "changed_paths": {"type": "array", "items": {"type": "string"}},
+    "handoff": {"type": "string"}
+  },
+  "required": ["task_id", "status", "summary", "evidence", "findings", "decisions", "changed_paths", "handoff"]
+}

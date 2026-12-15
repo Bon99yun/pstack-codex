@@ -1,0 +1,8 @@
+{
+  "name": "@pstack-codex/statechart",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "fast-check": "4.5.3"
+  }
+}

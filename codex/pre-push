@@ -1,0 +1,28 @@
+#!/bin/bash
+# pstack-codex local gate. This installed copy never executes checkout code.
+set -eu
+[[ "$PWD" == @WORKTREE@ && "$1" == personal-pstack &&
+   "$2" == https://github.com/Bon99yun/pstack-codex.git ]] || exit 0
+branch=refs/heads/pstack-codex
+[[ "$(git symbolic-ref -q HEAD)" == "$branch" ]] || exit 0
+version='^refs/tags/pstack-codex-v[0-9]+\.[0-9]+\.[0-9]+(-codex\.[0-9]+)?$'
+receipt=$(git rev-parse --git-path pstack-ci-checked)
+head=$(git rev-parse HEAD)
+while read -r source new destination old; do
+  [[ "$source" != "(delete)" ]] || continue
+  if [[ "$destination" == "$branch" ]]; then
+    if [[ "$new" == "$head" && -f "$receipt" ]] && read -r base checked level < "$receipt" &&
+       [[ "$base" == "$old" && "$checked" == "$new" ]]; then
+      continue
+    fi
+  elif [[ "$destination" =~ $version ]]; then
+    if [[ "$(git rev-parse --verify "$new^{commit}")" == "$head" && -f "$receipt" ]] &&
+       read -r base checked level < "$receipt" && [[ "$checked" == "$head" && "$level" == full ]]; then
+      continue
+    fi
+  else
+    continue
+  fi
+  echo "Review the commit, run 'bash codex/ci.sh auto' (full for a release), then retry the push." >&2
+  exit 1
+done

@@ -1,0 +1,12 @@
+{
+  "name": "@pstack-codex/poteto-mode-tools",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "commander": "14.0.0"
+  },
+  "devDependencies": {
+    "bun-types": "latest",
+    "typescript": "latest"
+  }
+}

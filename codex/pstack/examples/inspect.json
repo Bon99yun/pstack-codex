@@ -1,0 +1,20 @@
+{
+  "id": "inspect-demo",
+  "max_parallel": 2,
+  "max_depth": 1,
+  "timeout_seconds": 180,
+  "tasks": [
+    {
+      "id": "flow",
+      "role": "explorer",
+      "prompt": "README에서 설명하는 주 실행 경로를 실제 파일과 대조하고 근거를 보고해 주세요.",
+      "idempotent": true,
+      "retries": 1
+    },
+    {
+      "id": "tests",
+      "role": "verifier",
+      "prompt": "테스트 파일과 설정만 읽고 실행 경로의 회귀 테스트가 빠진 곳을 찾아 주세요."
+    }
+  ]
+}

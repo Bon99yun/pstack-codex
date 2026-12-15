@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+dir=$(CDPATH= cd -P "$(dirname "$0")" && pwd)
+if [ ! -f "$dir/../node_modules/commander/package.json" ]; then
+  echo 'Copy scripts to approved scratch space and run bun install --frozen-lockfile --ignore-scripts there first.' >&2
+  exit 2
+fi
+exec bun --no-install "$dir/start.ts" "$@"
