@@ -1,10 +1,12 @@
 # pstack for Codex CLI
 
-[한국어 안내서](codex/README.md) · [Codex plugin source](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack) · [All skills](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack/skills)
+[Project guide](https://bon99yun.github.io/pstack-codex/) · [한국어 안내서](codex/README.md) · [Find a skill](https://bon99yun.github.io/pstack-codex/skills/) · [Install](#install-and-verify) · [Documentation map](llms.txt)
 
-Use pstack to trace unfamiliar code before editing it, reproduce a bug, or check what a change could break before merging. This unofficial port of [Lauren Tan’s pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) has **61 skills**. You can invoke all of them by name. The local build preserves the source invocation policy. Codex can also suggest `setup-pstack` and `deslop`. The other 59 require an explicit call.
+**[Bon99yun/pstack-codex](https://github.com/Bon99yun/pstack-codex)** is an independent OpenAI Codex CLI plugin based on [pstack by Lauren Tan (poteto)](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack/README.md). We built this Cursor pstack port so developers working in a terminal can trace unfamiliar code, reproduce a bug and check a fix without translating Cursor instructions on every task. This is an unofficial fork, unaffiliated with Cursor or OpenAI.
 
-This branch provides **0.15.51-codex.15**. Check your installed version before using the [restored workflows and launcher features](#workflows-and-launcher).
+We kept the 60 pstack skills (including 24 principles), 22 playbooks and two agent briefs. [Cursor Team Kit’s `deslop`](#credits-and-license) brings the total to **61 skills** and adds a staged patch review before each authorized commit.
+
+The port uses Codex tools and permissions for subagents. An optional launcher adds Git worktrees and checkpoints. In **0.15.51-codex.15**, `arena` requires both isolation and a different provider for a blind verdict. See [workflows and limits](#workflows-and-launcher).
 
 ## Install and verify
 
@@ -28,11 +30,26 @@ $pstack:how Trace a failed login from the request handler to the response. Cite 
 
 Look for the function that rejects the credentials and the handler that turns the failure into an HTTP response, with source references and any gaps in the trace.
 
+In a checkout of this repository, try `$pstack:how How does deslop detect changes to a staged patch during a test? Make no edits.` Compare the answer with the two fingerprint checks around the test command in [candidate.py](codex/pstack/skills/deslop/scripts/candidate.py).
+
 For help choosing a skill, try this prompt.
 
 ```text
 $pstack:poteto-help Which skill should I use to review a change before merging?
 ```
+
+## Choose a skill
+
+| When you need to… | Start with | What to look for |
+|---|---|---|
+| Find where a request fails | [`$pstack:how`](https://bon99yun.github.io/pstack-codex/skills/#how) | The call path and the branch that rejects the input |
+| Understand a past decision | [`$pstack:why`](https://bon99yun.github.io/pstack-codex/skills/#why) | Evidence from history and the trade-offs behind the choice |
+| Fix a reproducible bug | [`$pstack:tdd`](https://bon99yun.github.io/pstack-codex/skills/#tdd) | A focused test that fails before the fix and passes after it, when practical |
+| Check for regressions outside a diff | [`$pstack:blast-radius`](https://bon99yun.github.io/pstack-codex/skills/#blast-radius) | Affected callers and a check of the assumption they rely on |
+| Review staged changes | [`$pstack:deslop`](https://bon99yun.github.io/pstack-codex/skills/#deslop) | Redundant code or comments in the approved diff |
+| Compare independent proposals | [`$pstack:arena`](https://bon99yun.github.io/pstack-codex/skills/#arena) | A synthesis that identifies any missing independent review |
+
+[Search all 61 skills by task or name](https://bon99yun.github.io/pstack-codex/skills/) with your browser’s Find command or open the [bilingual Markdown index](docs/skills.md). Every skill accepts an explicit call. Codex can also select `setup-pstack` and `deslop` implicitly. The other 59 require an explicit call.
 
 ## Clean code before committing
 
@@ -74,7 +91,7 @@ codex plugin marketplace remove pstack-codex
 
 Version `.13` restores the original workflows and includes the `.12` launcher updates. In `.14`, a direct child can message its parent without triggering a false nested delegation warning. The parent still needs separate evidence of result delivery.
 
-In `.15`, `arena` reports a missing blind verdict if isolation or the other provider cannot be verified. A fresh native child can still read the project or list its peers. The plugin does not initiate external model reviews. For approved public Python expressions and single functions, a user can separately preview and authorize one isolated macOS review. Check [the protocol, supported clients and limits (Korean)](codex/docs/arena.md) before sending anything. Never submit private code or infer complete anonymity from a score.
+In `.15`, `arena` reports a missing blind verdict if isolation or the other provider cannot be verified. A fresh native child can still read the project or list its peers. The plugin does not initiate external model reviews. For approved public Python integer expressions or single functions, a user can separately preview the exact material and authorize one isolated macOS review. This can incur model charges. Check [the protocol, supported clients and limits (Korean)](codex/docs/arena.md) before sending anything. Never submit private code or infer complete anonymity from a score.
 
 | Feature | What to check |
 |---|---|
@@ -113,13 +130,15 @@ Live evaluations are separate from CI. From the development checkout, use `pytho
 
 ## Contributing
 
-Work on the [`pstack-codex` branch](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex). Keep the original `pstack/` tree intact. See the [porting and test guide (Korean)](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md#유지보수와-검증) before editing generated files. From the repository root, check the distribution with Python 3.9+.
+Work on the [`pstack-codex` branch](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex). Keep the [original `pstack/` tree](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack) intact. See the [porting and test guide (Korean)](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/README.md#유지보수와-검증) before editing the [Codex plugin source](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack) or [generated skills](https://github.com/Bon99yun/pstack-codex/tree/pstack-codex/codex/pstack/skills). From the repository root, check the distribution with Python 3.9+.
 
 ```sh
 python3 codex/port.py --check
 ```
 
 The [integration tests](https://github.com/Bon99yun/pstack-codex/blob/pstack-codex/codex/verify.py) use a local mock server to check plugin installation and skill loading.
+
+The [public guide](https://bon99yun.github.io/pstack-codex/) is static HTML in `docs/`. See [site maintenance (Korean)](codex/README.md#공개-안내-사이트) for preview and consistency checks.
 
 ## Credits and license
 

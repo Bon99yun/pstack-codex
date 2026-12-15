@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">pstack for Codex CLI</title>
+  <desc id="desc">Bon99yun/pstack-codex · 61 skills for tracing code, testing and review.</desc>
+  <defs>
+    <pattern id="dots" width="25" height="25" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="2" fill="#c6d8d4"/>
+    </pattern>
+    <path id="sheet" d="m0 0 188-96 188 96-188 96Z" stroke="#182b32" stroke-width="5" stroke-linejoin="round"/>
+  </defs>
+  <rect width="1200" height="630" fill="#fcfcf8"/>
+  <rect x="675" width="525" height="630" fill="url(#dots)"/>
+  <g fill="#182b32" font-family="Arial, Helvetica, sans-serif">
+    <text x="82" y="107" font-family="Menlo, monospace" font-size="28" font-weight="bold" fill="#a53d1b">Bon99yun/pstack-codex</text>
+    <text x="73" y="283" font-weight="bold" font-size="152" letter-spacing="-10">pstack</text>
+    <text x="78" y="395" font-size="94" font-weight="bold" letter-spacing="-6"><tspan font-family="Georgia, serif" font-weight="normal" font-style="italic" fill="#096658">for </tspan>Codex CLI</text>
+    <rect x="82" y="470" width="178" height="67" rx="11" fill="#096658"/>
+    <text x="108" y="514" font-size="32" font-weight="bold" fill="white">61 skills</text>
+    <text x="292" y="513" font-size="29" fill="#4f6165">Trace · Test · Review</text>
+  </g>
+  <g transform="translate(741 220)">
+    <use href="#sheet" y="186" fill="#182b32"/>
+    <use href="#sheet" y="151" fill="#e9f4ee"/>
+    <use href="#sheet" y="114" fill="#096658"/>
+    <use href="#sheet" y="77" fill="#9fdbc4"/>
+    <use href="#sheet" y="40" fill="#fcfcf8"/>
+    <use href="#sheet" fill="#ef6840"/>
+    <path d="m132-12 42 21-42 21m51-1h54" fill="none" stroke="#182b32" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

@@ -1,0 +1,22 @@
+# pstack for Codex CLI
+
+> Bon99yun/pstack-codex is an independent port of pstack by Lauren Tan (poteto). It bundles 60 Cursor pstack skills and Cursor Team Kit’s deslop for Codex CLI.
+
+## Guides
+
+- [Installation, worked example and changes from Cursor](https://bon99yun.github.io/pstack-codex/)
+- [설치, 예제와 원본에서 바뀐 점](https://bon99yun.github.io/pstack-codex/ko/)
+- [All 61 skills by task](https://bon99yun.github.io/pstack-codex/skills/)
+- [작업별 스킬 61개와 호출명](https://bon99yun.github.io/pstack-codex/ko/skills/)
+- [Bilingual Markdown index with raw skill files](https://raw.githubusercontent.com/Bon99yun/pstack-codex/main/docs/skills.md)
+
+## Source and limits
+
+- [Bon99yun/pstack-codex repository](https://github.com/Bon99yun/pstack-codex)
+- [English README with install, update and removal commands](https://raw.githubusercontent.com/Bon99yun/pstack-codex/main/README.md)
+- [한국어 사용 및 검증 안내서](https://raw.githubusercontent.com/Bon99yun/pstack-codex/main/codex/README.md)
+- [Codex skill invocation, delegation and permissions](https://raw.githubusercontent.com/Bon99yun/pstack-codex/main/codex/pstack/CODEX.md)
+- [Managed runs, Git worktrees and checkpoints](https://raw.githubusercontent.com/Bon99yun/pstack-codex/main/codex/pstack/RUNS.md)
+- [Arena isolation and review limits in Korean](https://raw.githubusercontent.com/Bon99yun/pstack-codex/main/codex/docs/arena.md)
+- [Original pstack by Lauren Tan](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack/README.md)
+- [Original deslop by Cursor Team Kit](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md)

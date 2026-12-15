@@ -1,27 +1,48 @@
 # pstack for Codex CLI
 
-[Lauren Tan의 pstack 0.15.51](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)을 Codex CLI용으로 이식한 비공식 포크입니다. 원본 [MIT 라이선스](pstack/LICENSE)를 유지합니다. 상위 저장소의 `pstack/`은 원본이고, 이 브랜치의 [codex/pstack](pstack/)이 설치되는 플러그인입니다. [마켓플레이스](../.agents/plugins/marketplace.json)에는 이 플러그인만 등록했습니다.
+[프로젝트 안내](https://bon99yun.github.io/pstack-codex/ko/) · [스킬 61개 찾아보기](https://bon99yun.github.io/pstack-codex/ko/skills/) · [English](../README.md) · [문서 지도](../llms.txt)
 
-이 브랜치의 **0.15.51-codex.15**는 [공식 pstack](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)의 60개 스킬과 같은 커밋의 Team Kit `deslop`을 한 플러그인으로 제공합니다. 총 **61개** 모두 `$pstack:스킬이름`으로 호출할 수 있습니다. [파일별 대조와 검증 결과](docs/pstack-fidelity.md)에 원문을 바꾼 범위와 이유를 정리했습니다.
+**[Bon99yun/pstack-codex](https://github.com/Bon99yun/pstack-codex)**는 [Lauren Tan(poteto)의 pstack 0.15.51](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack/README.md)을 OpenAI Codex CLI용으로 이식한 비공식 플러그인입니다. 터미널에서 개발하는 사람이 낯선 코드의 흐름을 따라가거나 버그를 재현하고 수정 결과를 검증할 때, 매번 Cursor용 지침을 Codex에 맞게 다시 쓰는 수고를 덜려고 만들었습니다. Cursor나 OpenAI가 운영하는 프로젝트는 아닙니다.
 
-설치 후 실제 버전을 확인하세요. .12에서 추가한 자식별 결과 추적, CLI 계약 검사, 부하에 따른 병렬 실행, 토큰 사전 예약과 별도 평가 도구를 유지합니다. .13은 스킬 원문과 독립 실행·심사 절차를 복원했습니다. .14는 직접 자식이 부모에게 보낸 메시지를 중첩 위임으로 잘못 판정하던 오류를 고쳤습니다. .15에서는 `arena`가 공유 문맥에서 익명 심사를 보류합니다. 사용자가 별도로 승인한 공개 Python 과제에는 [격리 심사 절차](docs/arena.md)를 제공합니다. 플러그인 전용 이름은 프로젝트에 같은 이름의 개별 스킬이 있어도 해당 플러그인이 있어야 동작합니다.
+저장소 루트의 [원본 pstack](../pstack/)은 그대로 두고 [마켓플레이스](../.agents/plugins/marketplace.json)에는 [codex/pstack](pstack/)만 등록했습니다. **0.15.51-codex.15**에서 달라진 점은 다음과 같습니다.
+
+- [원본](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)의 스킬 60개(원칙 24개 포함), 플레이북 22개, 에이전트 두 역할의 지침을 유지했습니다. 호출명과 하위 에이전트 도구를 Codex에 맞췄고, 위임은 현재 세션의 권한과 승인 조건을 따릅니다. [파일별 대조 결과](docs/pstack-fidelity.md)와 [pstack MIT 라이선스](pstack/LICENSE)를 확인할 수 있습니다.
+- [Cursor Team Kit의 `deslop`](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md)을 [별도 MIT 고지](pstack/skills/deslop/LICENSE)와 함께 포함해 총 **61개**입니다. 커밋을 요청하면 스테이징한 변경을 검토하고 최종 상태에서 관련 검사를 다시 실행합니다.
+- [선택형 실행기](pstack/RUNS.md)는 승인한 쓰기 작업을 별도 Git worktree에 두고 체크포인트에서 대기 작업을 재개합니다.
+- `arena`는 문맥 격리나 다른 공급자의 참여를 확인할 수 없으면 익명 판정을 보류합니다. 별도 [macOS 격리 심사](docs/arena.md)는 공개 가능한 Python 정수식이나 단일 함수만 받습니다. 전송마다 사용자가 내용을 확인하고 승인해야 하며 모델 사용료가 발생할 수 있습니다.
+
+## 문제에 맞는 스킬 고르기
+
+[스킬 61개 목록](https://bon99yun.github.io/pstack-codex/ko/skills/)이나 [한영 Markdown 색인](../docs/skills.md)에서 페이지 내 찾기로 용도나 이름을 검색하세요. 설치 후 새 Codex 세션에서 `$pstack:스킬이름` 뒤에 질문을 붙입니다.
 
 | 하고 싶은 일 | 시작 방법 |
 |---|---|
 | 현재 대화에서 조사·설계·검증 | 설치 후 새 세션에서 `$pstack:poteto-help` |
-| 코드 변경분 검토·정리 | `$pstack:deslop` 또는 커밋을 요청한 pstack 작업 |
+| 로그인 요청을 어디서 거부하는지 추적 | [`$pstack:how`](https://bon99yun.github.io/pstack-codex/ko/skills/#how) |
+| 지금의 구현을 선택한 이유 확인 | [`$pstack:why`](https://bon99yun.github.io/pstack-codex/ko/skills/#why) |
+| 버그를 작은 회귀 테스트로 재현하고 수정 | [`$pstack:tdd`](https://bon99yun.github.io/pstack-codex/ko/skills/#tdd) |
+| 변경한 함수가 다른 호출부에 끼칠 영향 확인 | [`$pstack:blast-radius`](https://bon99yun.github.io/pstack-codex/ko/skills/#blast-radius) |
+| 코드 변경분 검토·정리 | [`$pstack:deslop`](https://bon99yun.github.io/pstack-codex/ko/skills/#deslop) 또는 커밋을 요청한 pstack 작업 |
+| 독립적으로 작성한 여러 후보안 비교 | [`$pstack:arena`](https://bon99yun.github.io/pstack-codex/ko/skills/#arena) |
 | 신뢰한 프로젝트에서 지정 역할로 위임 | `agents install` 후 새 세션에서 역할 노출 확인 |
 | 별도 실행에서 순서·예산 관리와 패치 통합·재개 | `doctor`와 `check`로 점검하고 승인한 계획만 `run` |
 | 자식 런타임 해제까지 확인 | 종료 도구를 추가하는 별도 세션을 명시적으로 시작 |
 
-일상적인 스킬 사용에는 Python 실행기나 역할 설치가 필요 없습니다. 기존 개별 스킬과 중복된다면 플러그인 이름으로 구분하세요.
+일상적인 스킬 사용에는 Python 실행기나 역할 설치가 필요 없습니다. 기존 개별 스킬과 이름이 같아도 `$pstack:` 접두사로 호출하려면 이 플러그인이 설치되어 있어야 합니다.
 
 ## 설치
 
-`codex plugin`을 지원하는 CLI가 필요합니다. `CODEX_HOME`을 지정했다면 설치·진단·실행에 같은 절대 경로를 유지하세요. macOS의 Codex CLI 0.177.4에서 검증했습니다. 아래 명령은 기본 브랜치 `main`에서 Codex 플러그인을 설치합니다. `pstack-codex` 브랜치에서 설치하려면 첫 명령 끝에 `--ref pstack-codex`를 붙이세요.
+Git과 `codex plugin`을 지원하는 CLI가 필요합니다. `CODEX_HOME`을 지정했다면 설치·진단·실행에 같은 절대 경로를 유지하세요. macOS의 Codex CLI 0.177.4에서 검증했습니다. 아래 명령은 기본 브랜치 `main`에서 설치합니다. `pstack-codex` 브랜치에서 설치하려면 첫 명령 끝에 `--ref pstack-codex`를 붙이세요.
 
 ```sh
 codex plugin marketplace add Bon99yun/pstack-codex
+codex plugin add pstack@pstack-codex
+codex plugin list --marketplace pstack-codex
+```
+
+`pstack@pstack-codex`의 버전과 `installed, enabled` 표시를 확인하세요. 아래의 선택형 실행기도 사용하려면 위 두 번째 명령 대신 Python 3으로 설치 경로를 저장합니다.
+
+```sh
 plugin_root=$(codex plugin add pstack@pstack-codex --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["installedPath"])')
 ```
 
@@ -43,6 +64,8 @@ $pstack:poteto-mode 검색 오류를 재현하고 최소 수정한 뒤 같은 �
 $pstack:arena 이 캐시의 키 설계를 하위 에이전트들이 독립적으로 제안하고, 별도 심사자가 검토한 뒤 하나로 종합해 줘. 파일 변경은 하지 마.
 $pstack:swarm 하위 에이전트 2개로 프론트와 백엔드를 각각 읽기 전용으로 점검해 줘.
 ```
+
+이 저장소에서 시작했다면 `$pstack:how deslop은 테스트 도중 스테이징한 내용이 바뀌었는지 어떻게 알아내? 수정은 하지 마.`라고 물어보세요. [candidate.py](pstack/skills/deslop/scripts/candidate.py)의 `verify`가 검사 명령 전후에 `fingerprint`로 확인하는 항목과 답을 대조할 수 있습니다.
 
 터미널에서 새 모델 턴을 요청하는 예시입니다. 현재 채팅에서 다른 스킬을 참고할 때는 로드한 `SKILL.md`에서 이웃 파일을 읽습니다.
 
@@ -67,6 +90,8 @@ $pstack:poteto-mode src/parser.py의 입력 오류를 고쳐 테스트하고 그
 이 절차는 현재 세션의 작업 지침입니다. 검사 결과를 해석하고 커밋하는 주체도 현재 세션입니다. 도구는 검사 명령을 샌드박스에 격리하지 않으므로 신뢰하고 승인한 명령만 기존 권한 안에서 실행합니다. Git 훅이나 백그라운드 모델을 등록하지 않으며 별도 셸의 `git commit`에는 적용되지 않습니다.
 
 ## 동작과 한계
+
+.12에서 추가한 자식별 결과 추적, CLI 계약 검사, 부하에 따른 병렬 실행, 토큰 사전 예약과 별도 평가 도구를 유지합니다. .13은 스킬 원문과 독립 실행·심사 절차를 복원했습니다. .14는 직접 자식이 부모에게 보낸 메시지를 중첩 위임으로 잘못 판정하던 오류를 고쳤습니다. .15에서는 `arena`가 공유 문맥에서 익명 심사를 보류합니다.
 
 - [스킬](pstack/skills/) 중 원칙 24개를 포함한 59개는 명시 호출 전용입니다. `setup-pstack`과 `deslop`은 Codex가 설명을 보고 선택할 수 있습니다. [22개 플레이북](pstack/skills/poteto-mode/playbooks/)은 `poteto-mode`의 지침에 따라 읽습니다. `setup-pstack`은 사용 가능한 모델과 추론 강도를 확인한 뒤 세션용 역할 표를 제시합니다. 사용자가 저장을 승인하면 기존 파일을 백업하고 프로젝트 `AGENTS.md`의 해당 구역만 갱신합니다.
 - [실행 규칙](pstack/CODEX.md)과 호스트 지침이 허용하면 선택한 스킬이 요구하는 위임을 수행합니다. 사용자 금지, 상위 지침, 별도 명시 요청 요건, 도구·모델·권한 제한을 지킵니다. `swarm`은 가능한 독립 작업을 먼저 함께 시작합니다. `arena`는 독립 후보를 모은 뒤 심사자의 격리와 별도 공급자를 확인합니다. 네이티브 자식은 새 문맥에서도 명단과 파일을 조회할 수 있습니다. 검증이 불가능하면 그 사유와 빠진 판정을 밝힙니다. 사용자가 [별도 macOS 심사](docs/arena.md)를 승인해도 일반 스킬 호출은 외부 CLI를 시작하지 않습니다. 누락된 독립 검증은 미확인으로 남기고 허용된 나머지 작업을 계속합니다. 이미 시작한 쓰기는 중단 여부와 잔여 변경을 먼저 확인합니다.
@@ -564,3 +589,30 @@ uv run --no-project --script codex/test_native.py --source Bon99yun/pstack-codex
 원본 도구 테스트는 네트워크와 Bun, Node, npm을 사용할 수 있을 때 `bash codex/test-tools.sh`로 실행합니다. 외부 테스트 의존성을 임시 디렉터리에 설치합니다. 실제 TLC와 Lean 검사는 각각 `TLA2TOOLS`와 `LEAN_SYSROOT`가 없으면 건너뜁니다.
 
 관련 공식 문서는 [플러그인 패키징](https://developers.openai.com/codex/plugins/build/), [스킬 호출 정책](https://developers.openai.com/codex/skills/), [Codex 하위 에이전트](https://learn.chatgpt.com/docs/agent-configuration/subagents), [비대화형 실행](https://learn.chatgpt.com/docs/non-interactive-mode), [app-server](https://developers.openai.com/codex/app-server/)에서 확인할 수 있습니다.
+
+### 공개 안내 사이트
+
+[공개 안내 사이트](https://bon99yun.github.io/pstack-codex/)는 `main`의 [docs/](../docs/)에 있는 정적 파일만 사용합니다. 빌드 단계나 자바스크립트는 없습니다. 저장소 루트에서 아래 명령으로 동일한 하위 경로를 재현합니다. 브라우저에서 `http://127.0.0.1:8000/pstack-codex/`를 열어 언어 전환과 스킬 링크를 확인하고 Ctrl+C로 종료하세요.
+
+```sh
+preview=$(mktemp -d)
+cp -R docs "$preview/pstack-codex"
+python3 -m http.server 8000 --bind 127.0.0.1 --directory "$preview"
+```
+
+스킬 변경 시 두 언어의 홈과 스킬 목록, [Markdown 색인](../docs/skills.md), README에 적힌 스킬 수와 버전을 함께 확인하세요. 다음 명령은 세 목록의 원문 링크를 설치 대상과 대조하고 두 문서 지도가 같은지 확인합니다.
+
+```sh
+cmp llms.txt docs/llms.txt
+python3 -c '
+import re
+from pathlib import Path
+expected = sorted(p.parent.name for p in Path("codex/pstack/skills").glob("*/SKILL.md"))
+for page in ("docs/skills/index.html", "docs/ko/skills/index.html", "docs/skills.md"):
+    names = re.findall(r"codex/pstack/skills/([a-z0-9-]+)/SKILL[.]md", Path(page).read_text(encoding="utf-8"))
+    if not expected or sorted(names) != expected:
+        raise SystemExit(page)
+    print(page, len(names))'
+```
+
+주소가 바뀌면 각 문서의 표준 URL과 언어별 대체 링크, 공유 메타데이터, JSON-LD, [사이트맵](../docs/sitemap.xml)을 함께 갱신하세요. 사이트맵에는 안내와 색인 페이지만 넣고 소유권 확인 파일은 제외합니다. 공유 이미지가 바뀌면 [원본 SVG](../docs/preview.svg)를 1200×630 화면에서 배율 1로 렌더링해 [PNG](../docs/preview.png)를 교체하세요. 커밋 후 `bash codex/ci.sh auto`는 HTML·CSS 변경에 문서와 `feature` 검사를 적용합니다.
