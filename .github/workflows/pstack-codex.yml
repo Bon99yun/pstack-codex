@@ -1,5 +1,6 @@
 name: pstack Codex regression
 on:
+  # Check the Actions tab if GitHub pauses workflows on this fork.
   push:
     branches: [main]
     # Include the plugin's own X.Y.Z-codex.N versions.
