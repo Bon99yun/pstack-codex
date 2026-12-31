@@ -119,6 +119,20 @@ class Candidate(unittest.TestCase):
         (self.root / "unrelated").write_text("untracked")
         self.capture(fail=True)
 
+    def test_temporary_log_rejects_links_repository_and_shared_directories(self):
+        digest = self.capture()
+        shared = self.home / "shared"
+        shared.mkdir()
+        shared.chmod(0o777)
+        self.env["XDG_STATE_HOME"] = str(shared)
+        link = self.home / "redirect"
+        link.symlink_to(self.home)
+        for temp in (link, self.root, shared):
+            self.env["TMPDIR"] = str(temp)
+            self.assertEqual(self.log("--commit-default", "decisions.tsv", fail=True), "")
+        self.assertFalse(list(self.home.rglob("pstack-log-*")))
+        self.assertEqual(self.capture(), digest)
+
     def test_logs_honor_ignores_explicit_paths_and_existing_files(self):
         exclude = self.root / ".git/info/exclude"
         exclude.parent.mkdir(exist_ok=True)

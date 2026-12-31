@@ -36,6 +36,17 @@ def has_git_metadata(parent):
 
 def temporary_log(root, name):
     base = Path(os.environ.get("TMPDIR") or "/tmp")
+    sticky_root = Path("/tmp")
+    if sys.platform == "darwin":
+        sticky_root = Path("/private/tmp")
+        # Only translate the OS-owned first component. Keep the rest literal
+        # so the canonical-path check still rejects links below the alias.
+        if base.parts[:2] in (("/", "var"), ("/", "tmp")):
+            alias = Path("/", base.parts[1])
+            target = Path("/private", alias.name)
+            if alias.lstat().st_uid != 0 or alias.parent / alias.readlink() != target:
+                sys.exit("Unexpected macOS temporary directory alias")
+            base = target / base.relative_to(alias)
     if (not base.is_absolute() or base.resolve() != base or base.is_relative_to(root)
             or any(c in str(base) for c in "\r\n")):
         sys.exit("Use an unlinked temporary directory outside the repository")
@@ -43,9 +54,10 @@ def temporary_log(root, name):
     # owner. Never extend that trust to arbitrary user-supplied directories.
     for parent in (base, *base.parents):
         info = parent.lstat()
-        system_tmp = (parent == Path("/tmp") and info.st_mode & stat.S_ISVTX
+        system_tmp = (parent == sticky_root and info.st_mode & stat.S_ISVTX
                       and info.st_uid == Path("/").stat().st_uid)
         if (not stat.S_ISDIR(info.st_mode) or has_git_metadata(parent)
+                or (sys.platform == "darwin" and parent == sticky_root and not system_tmp)
                 or (not system_tmp and (info.st_mode & 0o022
                     or parent != Path("/") and info.st_uid not in (0, os.getuid())))):
             sys.exit("Unsafe temporary directory for decision logs")

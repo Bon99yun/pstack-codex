@@ -647,24 +647,51 @@ wire_api = "responses"
 
 def check_sandbox_logs(project, gate, source, candidate):
     log = project.cache / "skills/show-me-your-work/scripts/log.sh"
-    with tempfile.TemporaryDirectory(dir="/var/tmp") as home:
-        sandbox = ("env", "HOME=" + home, "codex", "sandbox", "-P")
-        writer = (*sandbox, ":workspace", "--", log)
-        project.run(*sandbox, ":workspace", "--", "touch", home + "/blocked", code=1)
-        for name in ("decisions.tsv", ".audit/trial.tsv"):
-            path = Path(project.run(*writer, "--commit-default", name).strip())
-            assert path.is_relative_to(Path(project.env["TMPDIR"])) and not path.is_relative_to(project.root)
-            for phase in ("start", "resume"):
-                project.run(*writer, path, phase, "choice", "reason", "proof", "ok")
-            assert path.parent.stat().st_mode & 0o777 == 0o700 and path.stat().st_mode & 0o777 == 0o600
-            assert len(path.read_text().splitlines()) == 3
-            assert project.run(*gate, "snapshot", "--", source).strip() == candidate
-        project.run(*sandbox, ":read-only", "--", log, "--commit-default", "decisions.tsv", code=1)
+    temps = [Path(project.env["TMPDIR"])]
+    if sys.platform == "darwin":
+        # ci.sh resolves TMPDIR before launching us. Exercise the actual OS alias.
+        physical = Path(project.run("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").strip()).resolve(strict=True)
+        logical = Path("/var") / physical.relative_to("/private/var")
+        temps = [logical, physical, None, Path("/private/tmp")]
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as directory:
+        home = Path(directory).resolve()
+        for temp in temps:
+            override = ("-u", "TMPDIR") if temp is None else ("TMPDIR=" + str(temp),)
+            sandbox = ("env", *override, "HOME=" + str(home), "codex", "sandbox", "-P")
+            # Keep the requested spelling inside the sandbox as well.
+            writer = (*sandbox, ":workspace", "--", "env", *override, log)
+            project.run(*sandbox, ":workspace", "--", "touch", home / "blocked", code=1)
+            for name in ("decisions.tsv", ".audit/trial.tsv"):
+                path = Path(project.run(*writer, "--commit-default", name).strip())
+                folder = path.parents[len(Path(name).parts) - 1]
+                assert folder.parent == (temp or Path("/tmp")).resolve() and folder.name.startswith("pstack-log-")
+                assert path == folder / name and path.resolve() == path and not path.is_relative_to(project.root)
+                try:
+                    for phase in ("start", "resume"):
+                        project.run(*writer, path, phase, "choice", "reason", "proof", "ok")
+                    for item, mode in ((folder, 0o700), (path.parent, 0o700), (path, 0o600)):
+                        assert item.stat().st_uid == os.getuid() and item.stat().st_mode & 0o777 == mode
+                    assert len(path.read_text().splitlines()) == 3
+                    assert project.run(*gate, "snapshot", "--", source).strip() == candidate
+                finally:
+                    path.unlink(missing_ok=True)
+                    if path.parent != folder and path.parent.exists():
+                        path.parent.rmdir()
+                    folder.rmdir()
+        if sys.platform == "linux":
+            project.run(*sandbox, ":read-only", "--", log, "--commit-default", "decisions.tsv", code=1)
+        else:
+            with tempfile.TemporaryDirectory(dir=logical) as base:
+                link = Path(base) / "redirect"
+                link.symlink_to(physical)
+                project.run(*sandbox, ":workspace", "--", "env", "TMPDIR=" + str(link), log,
+                            "--commit-default", "decisions.tsv", code=1, error="unlinked temporary directory")
+            print("Darwin logical and physical TMPDIR, unset TMPDIR, /private/tmp and link refusal passed", flush=True)
         unrelated = project.root / "untracked-fixture"
         unrelated.write_text("other")
         project.run(*gate, "snapshot", "--", source, code=2, error="untracked")
         unrelated.unlink()
-    print("sandbox logs resumed outside Git, read-only fallback and unrelated changes refused", flush=True)
+    print("sandbox logs resumed outside Git and unrelated changes refused", flush=True)
 
 
 def check_deslop(project):
@@ -720,7 +747,7 @@ def check_deslop(project):
     # The fixture owns staging and the test commit. The CLI sandbox never needs Git writes.
     project.run("git", "add", "--", code.name)
     candidate = project.run(*gate, "snapshot", "--", code.name).strip()
-    if sys.platform == "linux":
+    if sys.platform in ("linux", "darwin"):
         check_sandbox_logs(project, gate, code.name, candidate)
     verified = project.run(*gate, "verify", candidate, "--", sys.executable, "-B", "-c", CHECK).strip()
     project.run(*gate, "match", verified)
