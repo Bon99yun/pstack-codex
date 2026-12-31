@@ -584,11 +584,25 @@ os.execv(os.environ["REAL_GIT"], [os.environ["REAL_GIT"], *sys.argv[1:]])
     def test_native_defaults_and_worker_permission_drift(self):
         info = self.call("doctor", env=dict(self.env, FAKE_MODE="subagent-default"))
         self.assertEqual(info["role_defaults"], {"model": "other", "reasoningEffort": "high"})
-        for mode in ("extra-runtime", "reviewer"):
+        for mode in ("extra-runtime", "reviewer", "config-drift", "policy-drift", "late-drift"):
+            info = self.call("doctor", code=1, env=dict(self.env, FAKE_MODE=mode))
+            self.assertIsNone(info["parallel_limit"])
+            self.assertFalse(info["managed"])
             self.plan.write_text(json.dumps({"id": mode.replace("-", "_"), "tasks": [task("read")]}))
             result = self.execute(env=dict(self.env, FAKE_MODE=mode), code=1)
             self.assertEqual(result["counts"], {"failed": 1})
+            self.assertEqual(result["tasks"]["read"]["handoff"], info["readonly_probe"])
+            self.assertFalse(result["tasks"]["read"]["attempts"][0]["submitted"])
         self.assertFalse(self.events("start"))
+
+    def test_readers_follow_effective_reviewer(self):
+        for mode, reviewer in (("auto", "auto_review"), ("manual", "user"), ("managed-user", "user")):
+            env = dict(self.env, FAKE_MODE=mode)
+            info = self.call("doctor", env=env)
+            self.assertEqual((info["approvals_reviewer"], info["readonly_probe"]), (reviewer, "ok"))
+            self.plan.write_text(json.dumps({"id": mode.replace("-", "_"), "tasks": [task("read")]}))
+            self.assertEqual(self.execute(env=env)["counts"], {"succeeded": 1})
+            self.assertEqual(self.events("thread")[-1]["reviewer"], reviewer)
 
     def test_nested_tools_fail_closed(self):
         self.define(task("a"))
@@ -1079,13 +1093,14 @@ os.execv(git, [git, *sys.argv[1:]])
 
     def test_feature_contracts_and_unseen_versions(self):
         self.define(task("one"))
-        for mode in ("future", "extra", "no-history"):
+        for mode in ("future", "extra", "experimental-history", "missing-history-ref", "incomplete-history", "no-history"):
             env = dict(self.env, FAKE_MODE=mode)
             info = self.call("doctor", env=env)
             self.assertEqual(info["version_tested"], mode != "future")
-            self.assertEqual(info["history"], mode != "no-history")
+            self.assertEqual(info["history"], mode not in ("missing-history-ref", "incomplete-history", "no-history"))
             self.assertTrue(info["native_trace"] and info["managed"])
-        for mode, issue in (("bad-type", "ephemeral"), ("new-required", "new_required_input"), ("old", "outputSchema")):
+        for mode, issue in (("bad-type", "ephemeral"), ("new-required", "new_required_input"),
+                            ("old", "outputSchema"), ("no-reviewer", "approvalsReviewer")):
             env = dict(self.env, FAKE_MODE=mode)
             info = self.call("doctor", code=1, env=env)
             self.assertFalse(info["managed"])

@@ -437,6 +437,10 @@
     [
       "An event to watch (CI, a merge, a ref advancing) gets a watcher subagent that wakes you on the event, with a long time-based heartbeat as fallback.",
       "For an event (CI, a merge, a ref advancing), use a permitted watcher subagent. Keep the parent turn active and use `wait_agent` with a long timeout for the report or heartbeat. Check the actual event on either. If delegation is unavailable, monitor directly within scope."
+    ],
+    [
+      "Checkpoint every iteration via the **show-me-your-work** skill",
+      "Before the first log entry resolve the approved log path for the whole run. Checkpoint every iteration via the [**show-me-your-work** skill](../../show-me-your-work/SKILL.md)"
     ]
   ],
   "skills/poteto-mode/playbooks/autopilot-full.md": [
@@ -517,6 +521,10 @@
     [
       "Paste failing-then-passing repro output verbatim.",
       "Paste failing-then-passing repro output verbatim except for redacting secrets."
+    ],
+    [
+      "Stage the commits so the failing repro lands before the fix in git history.",
+      "When commits are requested and the project permits it, stage the commits so the failing repro lands before the fix in git history. Follow the reproduction example in [deslop](../../deslop/SKILL.md) to verify only the exact intended failure, then require a normal passing regression on the fix."
     ]
   ],
   "skills/poteto-mode/playbooks/eval.md": [
@@ -909,6 +917,14 @@
     [
       "The subagent reads the audit trail and the run's transcript,",
       "Give the subagent only the authorized, redacted trail and run evidence. It reports any missing coverage,"
+    ],
+    [
+      "Copy `references/decision-log-template.tsv` (the header row) to start a clean log.",
+      "Choose the path below before creating anything. The helper writes the header from `references/decision-log-template.tsv` on first use."
+    ],
+    [
+      "and leave it out of git.",
+      "and leave it out of git.\n\nHonor project rules, explicit paths and existing logs first. For a new default in a run that includes commits, first confirm write scope for the log and any temporary fallback. Resolve it once at the Git root before the first row. Use `log=$(\"$skill_dir/scripts/log.sh\" --commit-default decisions.tsv)` or substitute `.audit/<task-slug>.tsv`. If ignored, it stays local. Otherwise the helper prints a persistent path under `$XDG_STATE_HOME/pstack-logs` (default `~/.local/state/pstack-logs`) keyed by the physical worktree. If that state location is unavailable, the helper creates a private 0700 directory in the approved TMPDIR (otherwise /tmp) for a new 0600 log. Record the returned absolute path in the checkpoint and handoff. On resume, check the saved file and use that same path with the six-argument writer. Never reselect the default or silently recreate missing history. Temporary storage can disappear on cleanup or reboot. Write only within granted scope. On refusal, conflicting paths or missing write authority, preserve the files, keep rows in chat and report the constraint. Never change ignores, move, delete or stage logs to clear a commit check."
     ]
   ],
   "skills/statechart/references/render.md": [

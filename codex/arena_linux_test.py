@@ -18,7 +18,7 @@ sys.path.insert(0, str(SCRIPTS))
 import judge
 import linux_guard
 
-MODELS = {"openai": "gpt-6.2-sol", "anthropic": "claude-sonnet-5-5"}
+MODELS = {"openai": "gpt-6.2-sol", "anthropic": "claude-opus-5-6"}
 
 
 def fixture_login(home):
@@ -37,7 +37,7 @@ def fixture_login(home):
         (home / folder / name).write_bytes(judge.encode(data))
 
 
-def broker(vendor, failure):
+def broker(vendor, failure, model):
     real_session = judge.session
 
     def offline_turn(cmd, options):
@@ -50,10 +50,10 @@ def broker(vendor, failure):
         fixture = Path(__file__).resolve().parent / "fixtures/arena_http.py"
         cmd[split - 2:split - 2] = ["--ro-bind", "/usr", "/usr", "--ro-bind", str(fixture), "/fixture.py"]
         split = cmd.index("--") + 1
-        cmd[split:split] = ["/usr/bin/python3", "-I", "-B", "/fixture.py", vendor]
+        cmd[split:split] = ["/usr/bin/python3", "-I", "-B", "/fixture.py", vendor, model]
         return real_session(cmd, options)
 
-    sys.argv = ["judge.py", "--send-to", vendor, "--model", MODELS[vendor]]
+    sys.argv = ["judge.py", "--send-to", vendor, "--model", model]
     # Even a direct invocation of this test helper uses freshly generated
     # fixture credentials; ambient HOME and CODEX_HOME are never consulted.
     with tempfile.TemporaryDirectory() as tmp:
@@ -73,12 +73,12 @@ class LinuxArena(unittest.TestCase):
     def test_native_preflight(self):
         for vendor in MODELS:
             judge.isolate.offline_check(vendor)
-        with linux_guard.sandbox("codex", None) as build:
+        with linux_guard.sandbox("codex", None) as (build, _):
             cmd, opts = build(False)
             with patch.object(judge, "codex_turn", return_value="ready") as turn:
                 self.assertEqual(judge.openai(cmd, opts, "unsent", MODELS["openai"]), "ready")
                 turn.assert_called_once()
-        with linux_guard.sandbox("claude", None) as build:
+        with linux_guard.sandbox("claude", None) as (build, version):
             cmd, opts = build(False)
             judge.isolate.claude_environment(opts["env"], "/tmp")
             events = []
@@ -90,7 +90,7 @@ class LinuxArena(unittest.TestCase):
                 return msg
 
             with patch.object(judge, "event", observe), self.assertRaises(ValueError):
-                judge.anthropic(cmd + judge.isolate.CLAUDE_FLAGS, opts, "Offline fixture", MODELS["anthropic"])
+                judge.anthropic(cmd + judge.isolate.CLAUDE_FLAGS, opts, "Offline fixture", MODELS["anthropic"], version)
             init = next(m for m in events if m.get("subtype") == "init")
             self.assertEqual((init["tools"], init["mcp_servers"], init["permissionMode"]), ([], [], "dontAsk"))
             self.assertTrue(any(m["type"] == "assistant" and m.get("is_error") for m in events)
@@ -98,11 +98,13 @@ class LinuxArena(unittest.TestCase):
 
     def test_reject_substitution_and_links(self):
         with tempfile.TemporaryDirectory() as tmp:
-            fake = Path(tmp) / "codex"
-            shutil.copy2("/usr/bin/true", fake)
-            os.truncate(fake, 300694200)  # Same size as the pinned Codex ELF, different SHA-256.
-            with patch.dict(os.environ, {"PATH": tmp}), self.assertRaises(ValueError), linux_guard.sandbox("codex", None):
-                self.fail("substituted binary ran")
+            for name, releases in linux_guard.RELEASES.items():
+                fake = Path(tmp) / name
+                shutil.copy2("/usr/bin/true", fake)
+                for size in releases:
+                    os.truncate(fake, size)
+                    with patch.dict(os.environ, {"PATH": tmp}), self.assertRaises(ValueError), linux_guard.sandbox(name, None):
+                        self.fail(f"substituted {name} of size {size} ran")
             link = Path(tmp) / "auth.json"
             link.symlink_to(fake)
             with self.assertRaises(ValueError), linux_guard.sandbox("codex", link):
@@ -116,7 +118,7 @@ class LinuxArena(unittest.TestCase):
             hidden.write_text("synthetic")
             login = home / ".claude" / ".credentials.json"
             before = login.stat().st_mtime_ns
-            with self.assertRaisesRegex(ValueError, "fixture end"), linux_guard.sandbox("claude", login) as build:
+            with self.assertRaisesRegex(ValueError, "fixture end"), linux_guard.sandbox("claude", login) as (build, _):
                 def probe(tool, *args):
                     cmd, opts = build(False)
                     split = cmd.index("--")
@@ -143,6 +145,9 @@ class LinuxArena(unittest.TestCase):
             self.assertFalse(work.parent.exists())
 
     def exercise(self, vendor, failure=None, file_input=False):
+        model = MODELS[vendor]
+        if vendor == "anthropic" and judge.isolate.offline_check(vendor) == "2.1.347 (Claude Code)":
+            model = "claude-sonnet-5-5"
         parent = "openai" if vendor == "anthropic" else "anthropic"
         entries = [{"artifact": src, "private": {"vendor": parent, "session": f"PRIVATE-{i}"}}
                    for i, src in enumerate(("x + 1", "1 + x"))]
@@ -162,7 +167,7 @@ class LinuxArena(unittest.TestCase):
                     if file_input:
                         with source.open("rb") as inp:
                             os.dup2(inp.fileno(), 0)
-                    os.execve(sys.executable, [sys.executable, "-I", "-B", __file__, "broker", vendor, failure or "none"],
+                    os.execve(sys.executable, [sys.executable, "-I", "-B", __file__, "broker", vendor, failure or "none", model],
                               {"HOME": tmp, "PATH": path})
                 finally:
                     os._exit(125)
@@ -223,6 +228,6 @@ class LinuxArena(unittest.TestCase):
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["broker"]:
-        broker(sys.argv[2], sys.argv[3])
+        broker(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
         unittest.main()

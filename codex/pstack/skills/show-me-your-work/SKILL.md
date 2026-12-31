@@ -15,7 +15,7 @@ The helper requires POSIX and Python 3.9 or later. Resolve the approved director
 
 A single TSV file, one row per decision. Cells stay single-line. Evidence is a pointer, not prose.
 
-Copy `references/decision-log-template.tsv` (the header row) to start a clean log. Columns:
+Choose the path below before creating anything. The helper writes the header from `references/decision-log-template.tsv` on first use. Columns:
 
 - **ts.** ISO8601 timestamp.
 - **phase.** The phase or workstream.
@@ -47,6 +47,8 @@ A run is one agent conversation, including its later turns and any summary of it
 ## Where it lives
 
 By default the log is a working artifact, not committed. Keep it at `decisions.tsv` in the work dir, or `.audit/<task-slug>.tsv` when several efforts run at once, and leave it out of git.
+
+Honor project rules, explicit paths and existing logs first. For a new default in a run that includes commits, first confirm write scope for the log and any temporary fallback. Resolve it once at the Git root before the first row. Use `log=$("$skill_dir/scripts/log.sh" --commit-default decisions.tsv)` or substitute `.audit/<task-slug>.tsv`. If ignored, it stays local. Otherwise the helper prints a persistent path under `$XDG_STATE_HOME/pstack-logs` (default `~/.local/state/pstack-logs`) keyed by the physical worktree. If that state location is unavailable, the helper creates a private 0700 directory in the approved TMPDIR (otherwise /tmp) for a new 0600 log. Record the returned absolute path in the checkpoint and handoff. On resume, check the saved file and use that same path with the six-argument writer. Never reselect the default or silently recreate missing history. Temporary storage can disappear on cleanup or reboot. Write only within granted scope. On refusal, conflicting paths or missing write authority, preserve the files, keep rows in chat and report the constraint. Never change ignores, move, delete or stage logs to clear a commit check.
 
 Commit it only when the work is ambitious enough that a reviewer needs the trail to trust the result.
 

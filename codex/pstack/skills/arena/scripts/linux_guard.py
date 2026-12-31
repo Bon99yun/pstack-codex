@@ -12,9 +12,18 @@ from pathlib import Path
 
 from ballot import require
 
-DIGEST = {
-    "codex": "3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f",
-    "claude": "4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9",
+# Bind all three attributes to the same verified distribution.
+RELEASES = {
+    "codex": {
+        300694200: ("3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f", "codex-cli 0.177.4"),
+        313966136: ("edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316", "codex-cli 0.179.0"),
+        317412152: ("046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b", "codex-cli 0.180.0"),
+    },
+    "claude": {
+        313025280: ("4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9", "2.1.347 (Claude Code)"),
+        326361776: ("90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5", "2.1.354 (Claude Code)"),
+        326460080: ("b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5", "2.1.358 (Claude Code)"),
+    },
 }
 LIBS = ("libc.so.6", "libpthread.so.0", "libdl.so.2", "libm.so.6", "librt.so.1")
 
@@ -27,11 +36,12 @@ def pinned_binary(name, root, stack):
     require(path is not None)
     # A PATH candidate can be a special file. Never block on a FIFO or copy
     # unbounded data from a device or a growing file into the private snapshot.
-    size = {"codex": 300694200, "claude": 313025280}[name]
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as src, target.open("xb") as dst:
         info = os.fstat(fd)
-        require(stat.S_ISREG(info.st_mode) and info.st_size == size)
+        size = info.st_size
+        require(stat.S_ISREG(info.st_mode) and size in RELEASES[name])
+        expected, version = RELEASES[name][size]
         remaining = size
         while remaining:
             block = src.read(min(1 << 20, remaining))
@@ -44,8 +54,8 @@ def pinned_binary(name, root, stack):
     digest = hashlib.sha256()
     for chunk in iter(lambda: binary.read(1 << 20), b""):
         digest.update(chunk)
-    require(digest.hexdigest() == DIGEST[name])
-    return binary.fileno()
+    require(digest.hexdigest() == expected)
+    return binary.fileno(), version
 
 
 def syscall_filter():
@@ -120,7 +130,7 @@ def sandbox(name, login):
                        stdin=subprocess.DEVNULL, check=True, timeout=15)
         base = mounts(work, scratch, guard)
         probe(base, options, root, scratch)
-        binary = pinned_binary(name, root, stack)
+        binary, version = pinned_binary(name, root, stack)
         inner = "/bin/" + name
         base.extend(["--ro-bind-fd", str(binary), inner])
         descriptors = [binary]
@@ -141,5 +151,5 @@ def sandbox(name, login):
             cmd = [*base, *(["--share-net"] if network else []), "--seccomp", str(program.fileno()),
                    "--remount-ro", "/", "--", "/guard", inner]
             return cmd, dict(options, pass_fds=(*descriptors, program.fileno()))
-        yield invocation
+        yield invocation, version
         require(not any(work.iterdir()))

@@ -3,7 +3,7 @@
 set -eu
 [[ "$PWD" == @WORKTREE@ && "$1" == personal-pstack &&
    "$2" == https://github.com/Bon99yun/pstack-codex.git ]] || exit 0
-branch=refs/heads/pstack-codex
+branch=refs/heads/main
 [[ "$(git symbolic-ref -q HEAD)" == "$branch" ]] || exit 0
 version='^refs/tags/pstack-codex-v[0-9]+\.[0-9]+\.[0-9]+(-codex\.[0-9]+)?$'
 receipt=$(git rev-parse --git-path pstack-ci-checked)

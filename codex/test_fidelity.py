@@ -230,7 +230,7 @@ class Fidelity(unittest.TestCase):
                      patch.object(isolate.shutil, "which", return_value=str(binary)), \
                      patch.object(isolate, "probe") as probe, \
                      patch.object(isolate, "checked", side_effect=[b"", version.encode(), login]) as checked:
-                    with isolate.client(vendor) as (cmd, _):
+                    with isolate.client(vendor) as (cmd, _, _):
                         self.assertEqual(cmd[0], "/usr/bin/sandbox-exec")
                         self.assertIn(str(binary), cmd)
                     signature = checked.call_args_list[0].args[0]
@@ -275,19 +275,33 @@ class Fidelity(unittest.TestCase):
         with patch.object(sys, "platform", "darwin"), self.assertRaises(ValueError):
             judge.codex_turn(stream([config_event(config), *first]), "t", "public", "m")
 
+        model = "claude-opus-5-6"
         init = {"type": "system", "subtype": "init", "session_id": "s", "tools": [], "mcp_servers": [],
                 "plugins": [], "permissionMode": "dontAsk", "cwd": str(port.DEST)}
         middle = [{"type": "user", "message": {"content": "public"}},
-                  {"type": "assistant", "session_id": "s", "message": {"model": "m", "content": [{"type": "text"}]}}]
+                  {"type": "assistant", "session_id": "s", "message": {"model": model, "content": [{"type": "text"}]}}]
         result = {"type": "result", "session_id": "s", "subtype": "success", "is_error": False, "num_turns": 1,
-                  "modelUsage": {"m": {}}, "result": "checked"}
+                  "modelUsage": {model: {}}, "result": "checked"}
 
-        def run(start, end):
+        def run(start, end, version=None):
             with patch.object(judge, "session", return_value=nullcontext(stream([start, *middle, end]))):
-                return judge.anthropic([], {"cwd": port.DEST}, "public", "m")[0]
+                return judge.anthropic([], {"cwd": port.DEST}, "public", model, version)[0]
 
         self.assertEqual(run(init, result), "checked")
-        for change in ({"tools": ["Read"]}, {"mcp_servers": ["context"]}, {"plugins": [{"name": "other"}]}, {"cwd": "/"}):
+        with patch.object(sys, "platform", "linux"):
+            flag = {"name": "cc-plugin-flag", "path": "builtin", "source": "cc-plugin-flag@builtin"}
+            for version in ("2.1.354 (Claude Code)", "2.1.358 (Claude Code)"):
+                self.assertEqual(run(dict(init, plugins=[flag]), result, version), "checked")
+                for wrong in (dict(flag, source="external"), dict(flag, path="/other"), dict(flag, name="other")):
+                    with self.assertRaises(ValueError):
+                        run(dict(init, plugins=[wrong]), result, version)
+            with self.assertRaises(ValueError):
+                run(dict(init, plugins=[flag]), result, "2.1.347 (Claude Code)")
+        with patch.object(judge, "session", return_value=nullcontext(stream([init, *middle]))), self.assertRaises(ValueError):
+            judge.anthropic([], {"cwd": port.DEST}, "public", model)
+        with patch.dict(middle[1]["message"], content=[{"type": "tool_use"}]), self.assertRaises(ValueError):
+            run(init, result)
+        for change in ({"model": "other"}, {"tools": ["Read"]}, {"mcp_servers": ["context"]}, {"plugins": [{"name": "other"}]}, {"cwd": "/"}):
             with self.assertRaises(ValueError):
                 run({**init, **change}, result)
         for change in ({"session_id": "other"}, {"modelUsage": {"other": {}}}, {"num_turns": 2}):

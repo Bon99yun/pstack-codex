@@ -32,6 +32,35 @@ class Evaluation(unittest.TestCase):
         self.execute = mock.start()
         self.addCleanup(mock.stop)
 
+    def test_fixed_model_event_severity(self):
+        _, raw, _ = response("parent", ["ok"])
+        base = [json.loads(line) for line in raw.splitlines()]
+        old_warning = ("Under-development features enabled: skip_host_skill_discovery. "
+                       "Under-development features are incomplete and may behave unpredictably. "
+                       "To suppress this warning, set `suppress_unstable_features_warning = true` in /fixture/config.toml.")
+        for item, expected in (({"type": "error", "message": old_warning}, "pass"),
+                               ({"type": "error", "message": "model rerouted: a -> b"}, "invalid_event"),
+                               ({"type": "error", "message": "unknown"}, "invalid_event"),
+                               ({"type": "error", "severity": "warning"}, "invalid_event"),
+                               ({"type": "error", "severity": "warning", "message": "notice"}, "pass")):
+            events = [base[0], {"type": "item.completed", "item": item}, *base[1:]]
+            self.execute.side_effect = None
+            self.execute.return_value = (0, b"\n".join(json.dumps(e).encode() for e in events), b"")
+            self.assertEqual(live.measure("example", "fixture", ["ok"])["status"], expected)
+
+    def test_tool_trial_rejects_reroute_with_passing_artifacts(self):
+        import tool_eval
+        _, raw, _ = response("parent", ["ok"])
+        events = [json.loads(line) for line in raw.splitlines()]
+        events.insert(-1, {"type": "item.completed", "item": {"type": "error", "message": "model rerouted: a -> b"}})
+        self.execute.side_effect = None
+        self.execute.return_value = (0, b"\n".join(json.dumps(e).encode() for e in events), b"")
+        with patch.object(tool_eval.Commit, "evidence", return_value={"passed": True}):
+            self.assertEqual(tool_eval.run(self.folder, "0.179.0", False), 1)
+        report = json.loads((self.folder / "deslop-tools.json").read_text())
+        self.assertEqual(report["issues"], ["invalid_event"])
+        self.assertEqual(report["status"], "failed")
+
     def test_mutations_every_field(self):
         for key, (question, expected) in live.cases().items():
             self.assertEqual(live.grade(json.dumps(expected), expected)["status"], "pass")
@@ -415,6 +444,72 @@ class Evaluation(unittest.TestCase):
         self.assertIn(ab.OPTIONS[-1], ab.command())
         with self.assertRaises(ValueError):
             ab.design("fixture", only="unknown")
+
+    def test_text_policy_mismatch_stops_and_old_journal_stays_separate(self):
+        import paired_eval as ab
+        old, _ = ab.design("fixture", ab.V3, only="blast-radius")
+        path = self.folder / "ab.json"
+        old_data = dict(old, attempts=[], run_id="1" * 32, limit_tokens=ab.ALLOWANCE)
+        path.write_text(json.dumps(old_data))
+        self.assertEqual(ab.summary(old_data)["mode"], ab.V3)
+        with self.assertRaisesRegex(ValueError, "profile"):
+            ab.run(self.folder, "fixture", only="blast-radius")
+        self.execute.assert_not_called()
+        self.assertEqual(json.loads(path.read_text()), old_data)
+        path.unlink()
+        _, raw, _ = response("fixture", ["Home, Mobile", "2", "4"])
+        self.execute.side_effect = None
+        self.execute.return_value = (0, raw, b"WARNING: This thread is configured to ask a human for approval.")
+        self.assertEqual(ab.run(self.folder, "fixture", only="blast-radius"), 1)
+        data = json.loads(path.read_text())
+        self.assertNotEqual(data["command_sha256"], old["command_sha256"])
+        self.assertEqual([r["status"] for r in data["attempts"]], ["approval_mismatch"])
+        self.assertIn('approval_policy="never"', self.execute.call_args.kwargs["fixture_options"])
+        self.assertNotIn('approval_policy="never"', live.command("codex", False))
+
+    def test_managed_text_policy_is_checked_before_exec(self):
+        for rules, reason in (({"allowedApprovalPolicies": ["on-request"],
+                                "allowedApprovalsReviewers": ["auto_review"]}, "approval_mismatch"),
+                              ({"allowedSandboxModes": ["workspace-write"]}, "sandbox_mismatch"),
+                              ({"allowedPermissionProfiles": {":read-only": False, ":workspace": True}},
+                               "sandbox_mismatch")):
+            config = {"configRequirements": {"requirements": rules}}
+            with patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, json.dumps(config))), \
+                    self.assertRaisesRegex(live.PolicyMismatch, reason):
+                live.check_text_policy("codex", self.folder, {})
+
+    def test_text_policy_warnings_are_not_graded(self):
+        import paired_eval as ab
+        code, raw, _ = response("fixture", ["Home, Mobile", "2", "4"])
+        events = [json.loads(line) for line in raw.splitlines()]
+        self.execute.side_effect = None
+        for key, status in (("approval_policy", "approval_mismatch"), ("sandbox_mode", "sandbox_mismatch"),
+                            ("permission_profile", "sandbox_mismatch")):
+            warning = (f"Configured value for `{key}` is disallowed by requirements; "
+                       "falling back to required value OnRequest. Details: fixture")
+            notice = {"type": "item.completed", "item": {"type": "error", "severity": "warning", "message": warning}}
+            wire = b"\n".join(json.dumps(e).encode() for e in [events[0], notice, *events[1:]])
+            for out, err in ((wire, b""), (raw, ("WARNING: " + warning).encode())):
+                self.execute.return_value = (code, out, err)
+                result = live.measure("blast-radius", "fixture", [], fixture_options=ab.OPTIONS, semantic=True)
+                self.assertEqual(result["status"], status)
+                self.assertFalse(result.keys() & {"checks", "semantic_fields", "response_sha256"})
+            notice["item"]["message"] = "Unrelated notice quoting " + warning
+            message = {"type": "item.completed", "item": {"type": "agent_message", "text": warning}}
+            self.assertIsNone(live.policy_warning([notice, message], ("Warning: quoted " + warning).encode()))
+
+    def test_unchecked_v4_pass_cannot_resume(self):
+        import paired_eval as ab
+        config, jobs = ab.design("fixture", only="blast-radius")
+        config.pop("policy_check")
+        config["suite"] = ab.fingerprint([{k: v for k, v in config.items() if k != "suite"}, [i for i, _, _ in jobs]])
+        path = self.folder / "ab.json"
+        old = dict(config, run_id="1" * 32, limit_tokens=ab.ALLOWANCE, attempts=[{"status": "pass"}])
+        path.write_text(json.dumps(old))
+        with self.assertRaisesRegex(ValueError, "profile"):
+            ab.run(self.folder, "fixture", only="blast-radius")
+        self.execute.assert_not_called()
+        self.assertEqual(json.loads(path.read_text()), old)
 
     def test_ci_denied(self):
         with patch.dict(os.environ, CI="true"), self.assertRaises(ValueError):

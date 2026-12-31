@@ -34,4 +34,27 @@ Only the owning session does this. Resolve `gate` to [scripts/candidate.py](scri
 4. On any failed, missing or inconclusive check, unexpected change or ambiguous scope, stop before commit and push. A changed candidate invalidates earlier results. Reconcile ownership, review and verify the new candidate afresh within the task budget. Never loop or silently accept a new digest.
 5. Immediately before a normal authorized commit, recheck the target and run `python3 -I -B "$gate" match "$verified"`. Commit the verified index only, with normal hooks. Then run `python3 -I -B "$gate" committed "$verified"` to compare the result with the tested patch and parent. If it differs, stop and report without rewriting history. Push only the confirmed SHA to the independently approved destination after rechecking permissions and required gates.
 
+### Reproduction before a bug fix
+
+Only when a commit was requested and the project permits a separate failing regression commit, review a test-only candidate first. Before running it, specify one test ID, reviewed file, assertion line and exact failure message that demonstrates the bug. Keep every other required check and hook. If a required gate demands green tests throughout, preserve the red evidence and verify the combined fix before committing.
+
+For Python unittest, choose a unique literal `msg` before the run. Put the assertion on its own line with no other calls, and use the full failure text including that tag. Check the staged line numbers after cleanup. Here `test_value.py` starts at line 1 and the target call is on line 6.
+
+```python
+import unittest
+from parser_fixture import increment
+class Check(unittest.TestCase):
+    def test_increment(self):
+        actual = increment(1)
+        self.assertEqual(actual, 2, msg="increment must advance")
+```
+
+Substitute your reviewed method, file, line and message. Run at the project root after step 2. The [example checker](scripts/expect_failure.py) prints the failure and succeeds only for that single exact assertion. An import error, different failure, skip or unexpected pass stops verification. Never invert a runner's exit code or accept a substring.
+
+```sh
+python3 -I -B "$gate" verify "$candidate" -- python3 -I -B "$(dirname "$gate")/expect_failure.py" test_value.Check.test_increment test_value.py 6 '1 != 2 : increment must advance'
+```
+
+For other runners use equally precise structured results. Finish steps 3–5 for the repro. Then review the fix as a new candidate and repeat all steps with normal checks, including `python3 -I -B "$gate" verify "$candidate" -- python3 -B -m unittest test_value`. Confirm the same test ran and passed without skips and rerun the original reproduction on the affected surface. Never reuse the expected-failure check for a fix or as landing evidence.
+
 Report what changed or stayed, evidence, checks and blockers in one to three sentences. Include the resulting SHA when applicable.

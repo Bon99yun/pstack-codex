@@ -54,17 +54,22 @@ def schema(out):
             if method == "item/tool/call":
                 binding = "DynamicToolCallParams"
             options.append(obj(method=typed(method), params={"$ref": "#/definitions/" + binding}))
+        if name == "ClientRequest":
+            options.append(obj(method=typed("configRequirements/read"), params="null"))
         save(name, {"oneOf": options})
     s, o, a, b = "string", "object", "array", "boolean"
     save("v1/InitializeParams", obj(clientInfo=o, capabilities=o))
     request("ConfigRead", cwd=s)
     save("v2/ConfigReadResponse", obj(config=o))
+    save("v2/ConfigRequirementsReadResponse", obj(requirements=obj(allowedApprovalsReviewers=a)))
     request("ModelList", includeHidden=b, cursor=s, limit="integer")
     save("v2/ModelListResponse", dict(obj(data=a, nextCursor=s),
                                      definitions={"Model": obj(model=s, supportedReasoningEfforts=a),
                                                   "ReasoningEffortOption": obj(reasoningEffort=s)}))
     start = dict(obj(cwd=s, model=s, ephemeral=b, allowProviderModelFallback=b, sandbox=typed("read-only"),
-                     config=o, dynamicTools=a), required=[])
+                     config=o, dynamicTools=a, approvalsReviewer=s), required=[])
+    if MODE == "no-reviewer":
+        del start["properties"]["approvalsReviewer"]
     if MODE == "old-close":
         del start["properties"]["dynamicTools"]
     if MODE == "extra":
@@ -78,7 +83,7 @@ def schema(out):
                                 variant("function", name=s, description=s, inputSchema={})]}}
     save("v2/ThreadStartParams", start)
     save("v2/ThreadStartResponse", dict(obj(cwd=s, model=s, modelProvider=s, thread=o, reasoningEffort=s,
-                                          sandbox=o, approvalPolicy=s), definitions={"Thread": obj(id=s)}))
+                                          sandbox=o, approvalPolicy=s, approvalsReviewer=s), definitions={"Thread": obj(id=s)}))
     turn = dict(obj(threadId=s, input=a, outputSchema={}), definitions={
         "UserInput": {"oneOf": [variant("text", text=s, text_elements=a)]}})
     if MODE == "old":
@@ -111,8 +116,13 @@ def schema(out):
     save("v2/ThreadClosedNotification", obj(threadId=s))
     if MODE != "no-history":
         request("ThreadTurnsList", threadId=s, cursor=s, limit="integer", itemsView=typed("full"))
-        save("v2/ThreadTurnsListResponse", dict(obj(data=a, nextCursor=s), definitions={
-            "ThreadTurnsListTurn": obj(id=s, items=a, status=s)}))
+        name = "ThreadListTurn" if MODE == "experimental-history" else "ThreadTurnsListTurn"
+        element = {} if MODE == "missing-history-ref" else {"$ref": "#/definitions/" + name}
+        turn = obj(id=s, items=a, status=s)
+        if MODE == "incomplete-history":
+            turn["required"].remove("status")
+        save("v2/ThreadTurnsListResponse", dict(obj(data={"type": "array", "items": element}, nextCursor=s),
+                                                definitions={name: turn}))
     if MODE != "no-usage":
         counters = dict.fromkeys(["totalTokens", "inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens"],
                                  "integer")
@@ -306,6 +316,7 @@ def turn(params):
         "id": turn_id, "status": status, "items": [item]}})
 
 
+started = False
 for line in sys.stdin:
     request = json.loads(line)
     method = request.get("method")
@@ -325,7 +336,11 @@ for line in sys.stdin:
             agents["max_depth"] = -1
         if MODE == "subagent-default":
             agents["default_subagent_model"] = "other"
-        reply(config={"agents": agents})
+        manual = MODE == "manual" or (WORKER and (MODE == "config-drift" or MODE == "late-drift" and started))
+        reply(config={"agents": agents, "approvals_reviewer": "user" if manual else None})
+    elif method == "configRequirements/read":
+        limited = MODE == "managed-user" or (MODE == "policy-drift" and WORKER)
+        reply(requirements={"allowedApprovalsReviewers": ["user"]} if limited else None)
     elif method == "model/list":
         second = params.get("cursor") == "next"
         entry = {"model": "other" if second else "default",
@@ -333,6 +348,7 @@ for line in sys.stdin:
                  "supportedReasoningEfforts": [{"reasoningEffort": "low"}, {"reasoningEffort": "high"}]}
         reply(data=[entry], nextCursor=None if second else "next")
     elif method == "thread/start":
+        started = True
         assert params["ephemeral"] and params["allowProviderModelFallback"] is False
         assert "approvalPolicy" not in params
         readonly = params.get("sandbox") == "read-only" or MODE == "readonly"
@@ -341,11 +357,13 @@ for line in sys.stdin:
             sandbox["writableRoots"] = ["/other"]
         model = params.get("model", "default")
         effort = params.get("config", {}).get("model_reasoning_effort", "low")
-        log("thread", model=model, effort=effort, fields=sorted(params), worker=WORKER, sandbox=sandbox)
+        default = "auto_review" if MODE in ("auto", "policy-drift", "config-drift", "late-drift") and not readonly else "user"
+        log("thread", model=model, effort=effort, fields=sorted(params), worker=WORKER, sandbox=sandbox,
+            reviewer=params.get("approvalsReviewer"))
         reply(thread={"id": thread_id}, model="mismatch" if WORKER and MODE == "mismatch" else model,
               modelProvider="fixture", reasoningEffort=effort, approvalPolicy="on-request",
               runtimeWorkspaceRoots=[str(CWD), "/other"] if WORKER and MODE == "extra-runtime" else [str(CWD)],
-              approvalsReviewer="other" if WORKER and MODE == "reviewer" else "user",
+              approvalsReviewer="other" if WORKER and MODE == "reviewer" else params.get("approvalsReviewer", default),
               sandbox=sandbox, cwd=str(CWD))
     elif method == "turn/start":
         turn(params)

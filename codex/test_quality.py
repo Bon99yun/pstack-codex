@@ -192,6 +192,16 @@ class WorkQuality(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distinct threads"):
             ab.report(text, work)
 
+    def test_exec_envelope_requires_a_completed_fixture_call(self):
+        from tool_eval import fixture_events
+        start = {"type": "item.started", "item": {"type": "tool_call", "tool": "exec", "id": "outer"}}
+        end = dict(start, type="item.completed")
+        call = {"type": "item.completed", "item": {"type": "mcp_tool_call", "server": "fixture", "status": "completed"}}
+        self.assertEqual(list(fixture_events([start, call, end])), [call])
+        for stream in ([start, end], [start, call], [end], [start, call, dict(end, item=dict(end["item"], id="other"))]):
+            with self.assertRaises(ValueError):
+                list(fixture_events(stream))
+
     def test_complete_panel_requires_real_effects(self):
         self.assertEqual(set(work_cases.CASES), GOOD.keys() | {"deslop", "swarm"})
         for name in work_cases.CASES:
@@ -202,7 +212,11 @@ class WorkQuality(unittest.TestCase):
                 calls = script(name)
                 for tool, args in calls:
                     project.call(tool, args, {"threadId": "sample"})
-                record = work_eval.evaluate(events(calls), project, [])
+                observed = events(calls)
+                reroute = {"type": "item.completed", "item": {"type": "error", "message": "model rerouted: a -> b"}}
+                with self.assertRaises(ValueError):
+                    work_eval.evaluate([*observed[:-1], reroute, observed[-1]], project, [])
+                record = work_eval.evaluate(observed, project, [])
                 self.assertNotIn("private-marker", json.dumps(record))
                 row = dict(record, name=name, seconds=0.1)
                 self.assertEqual(work_eval.grade(row)["task_success"], 1)

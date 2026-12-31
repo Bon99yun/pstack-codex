@@ -19,12 +19,15 @@ MEASURED = {"pass", "mismatch", "shape"}
 TOKENS = ("input_tokens", "cached_input_tokens", "output_tokens")
 ALLOWANCE = 2_000_000
 RESERVE = 32_768
-MODE = "paired-inline-v3"
+MODE = "paired-inline-v4"
+V3 = "paired-inline-v3"
 PREVIOUS = "paired-inline-v2"
 LEGACY = "paired-inline-v1"
 # Even an inline reference in automate-me can pull in a second (built-in) skill.
 # These overrides are scoped to the process, identically on both sides.
-OPTIONS = ("-c", 'skills.config=[{name="skill-creator",enabled=false}]')
+COMMON_OPTIONS = ("-c", 'skills.config=[{name="skill-creator",enabled=false}]')
+# exec can ignore the global -a flag. Only text trials need this override.
+OPTIONS = (*COMMON_OPTIONS, "-c", 'approval_policy="never"')
 
 
 def fingerprint(value):
@@ -46,11 +49,11 @@ def prompts(question, body):
 
 
 def command(mode=MODE):
-    if mode not in (MODE, PREVIOUS, LEGACY):
+    if mode not in (MODE, V3, PREVIOUS, LEGACY):
         raise ValueError("unknown evaluation profile")
     argv = live.command("codex", False)
     if mode != LEGACY:
-        argv[-1:-1] = OPTIONS
+        argv[-1:-1] = OPTIONS if mode == MODE else COMMON_OPTIONS
     return argv
 
 
@@ -58,11 +61,14 @@ def design(version, mode=MODE, only=None):
     config = {"mode": mode, "model": live.MODEL, "effort": "low", "cli": version,
               "sandbox": "read-only", "approval": "never", "skill_source": "inline SKILL.md",
               "command_sha256": fingerprint(command(mode))}
+    if mode == MODE:
+        # Earlier v4 journals could score a managed fallback as a normal pass.
+        config["policy_check"] = "requirements-jsonl-stderr-v1"
     cases = live.cases()
     del cases[live.TEAM]
     if len(cases) != 61:
         raise ValueError("expected 61 skill pairs")
-    if mode == MODE:
+    if mode in (MODE, V3):
         if semantic_eval.RULES.keys() != cases.keys() or any(
                 len(semantic_eval.RULES[name].split()) != len(expected) for name, (_, expected) in cases.items()):
             raise ValueError("missing semantic policy")
@@ -118,7 +124,7 @@ def validate(data, config, jobs):
                     or any(type(ok) is not bool for ok in checks) or all(checks) != (row["status"] == "pass")
                     or not re.fullmatch("[a-f0-9]{64}", row.get("response_sha256", ""))):
                 raise ValueError("inconsistent grading evidence")
-            if config["mode"] == MODE:
+            if config["mode"] in (MODE, V3):
                 fields = row.get("semantic_fields")
                 if (not isinstance(fields, list) or len(fields) != len(expected)
                         or any(v not in semantic_eval.VERDICTS or (v == "exact") != ok
@@ -187,7 +193,7 @@ def metric(pairs, key):
 def summary(data, design_info=None, exclude_time=()):
     config, jobs = design_info or design(data["cli"], data["mode"], data.get("only"))
     validate(data, config, jobs)
-    semantic = config["mode"] == MODE
+    semantic = config["mode"] in (MODE, V3)
     metrics = ("exact", "seconds", "tokens", *TOKENS) + (("semantic",) if semantic else ())
     rows = data["attempts"]
     exclude = set(exclude_time)

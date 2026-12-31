@@ -90,7 +90,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.15"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.16"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -110,7 +110,8 @@ class Project:
                                   (12, "38d8123a861ac64ba4772dbefa5eb7c19a3f1123"),
                                   (13, "f3c1f7981b4502644268f01b329c200b77b77bf4"),
                                   (14, "e698918eb5efd84235248ac459ef952e14278ccf"),
-                                  (15, "8bebf1fef76c0b042a36908965474eeb46012c8c")):
+                                  (15, "8bebf1fef76c0b042a36908965474eeb46012c8c"),
+                                  (16, "bf874d1f6a0e3cf94fb79856de5fc7ce9166086c")):
             archive = subprocess.check_output(
                 ["git", "archive", revision, ".agents/plugins/marketplace.json", "codex/pstack"],
                 cwd=port.HERE.parent, env=self.env)
@@ -130,7 +131,7 @@ class Project:
                 assert not old_path.exists()
             shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
-        print("isolated .7, .10, .11, .12, .13, .14 and .15 discovery passed, refreshing the local marketplace in place", flush=True)
+        print("isolated .7, .10, .11, .12, .13, .14, .15 and .16 discovery passed, refreshing the local marketplace in place", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -644,6 +645,28 @@ wire_api = "responses"
 ''' + project.trusted
 
 
+def check_sandbox_logs(project, gate, source, candidate):
+    log = project.cache / "skills/show-me-your-work/scripts/log.sh"
+    with tempfile.TemporaryDirectory(dir="/var/tmp") as home:
+        sandbox = ("env", "HOME=" + home, "codex", "sandbox", "-P")
+        writer = (*sandbox, ":workspace", "--", log)
+        project.run(*sandbox, ":workspace", "--", "touch", home + "/blocked", code=1)
+        for name in ("decisions.tsv", ".audit/trial.tsv"):
+            path = Path(project.run(*writer, "--commit-default", name).strip())
+            assert path.is_relative_to(Path(project.env["TMPDIR"])) and not path.is_relative_to(project.root)
+            for phase in ("start", "resume"):
+                project.run(*writer, path, phase, "choice", "reason", "proof", "ok")
+            assert path.parent.stat().st_mode & 0o777 == 0o700 and path.stat().st_mode & 0o777 == 0o600
+            assert len(path.read_text().splitlines()) == 3
+            assert project.run(*gate, "snapshot", "--", source).strip() == candidate
+        project.run(*sandbox, ":read-only", "--", log, "--commit-default", "decisions.tsv", code=1)
+        unrelated = project.root / "untracked-fixture"
+        unrelated.write_text("other")
+        project.run(*gate, "snapshot", "--", source, code=2, error="untracked")
+        unrelated.unlink()
+    print("sandbox logs resumed outside Git, read-only fallback and unrelated changes refused", flush=True)
+
+
 def check_deslop(project):
     """Use scripted loopback responses to exercise installed paths and tool effects."""
     router = project.cache / "skills/poteto-mode/SKILL.md"
@@ -697,6 +720,8 @@ def check_deslop(project):
     # The fixture owns staging and the test commit. The CLI sandbox never needs Git writes.
     project.run("git", "add", "--", code.name)
     candidate = project.run(*gate, "snapshot", "--", code.name).strip()
+    if sys.platform == "linux":
+        check_sandbox_logs(project, gate, code.name, candidate)
     verified = project.run(*gate, "verify", candidate, "--", sys.executable, "-B", "-c", CHECK).strip()
     project.run(*gate, "match", verified)
     project.run("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "parser")
@@ -745,6 +770,14 @@ def check_native(project):
     project.config.write_text(project.trusted)
     project.cli("agents", "update")
     current = project.cli("doctor")
+    assert current["readonly_probe"] == "ok"
+    if current["version"] == "codex-cli 0.180.0":
+        assert (current["sandbox"], current["approval"], current["approvals_reviewer"]) == (
+            "workspaceWrite", "on-request", "auto_review")
+    project.config.write_text('approvals_reviewer = "user"\n' + project.trusted)
+    manual = project.cli("doctor")
+    assert manual["readonly_probe"] == "ok" and manual["approvals_reviewer"] == "user"
+    project.config.write_text(project.trusted)
     native = current["native"]
     assert sorted(native["roles"]) == [Path(x).stem for x in installed]
     assert native["available"] and native["model_listing"] and not native["native_close"]
@@ -845,6 +878,7 @@ exec "$REAL_CODEX" "$@"
         project.config.write_text(provider(project, number))
         info = project.cli("doctor")
         assert info["managed"] and info["close_agent"]
+        assert info["readonly_probe"] == "ok" and info["approvals_reviewer"] == "user"
         project.define("too-many", [read("left")], max_parallel=info["parallel_limit"] + 1)
         project.run(sys.executable, project.entry, "run", project.plan, "--delegate", code=2)
         project.define("unsupported", [dict(read("left"), model="unsupported-fixture")])
@@ -1072,7 +1106,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12, .13, .14 and .15 releases")
+    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12, .13, .14, .15 and .16 releases")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

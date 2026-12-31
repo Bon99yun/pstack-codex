@@ -37,7 +37,7 @@ def events(vendor, model, answer):
                                                          "usage": {"output_tokens": 5}}, {"type": "message_stop"}]
 
 
-def run(vendor, cmd):
+def run(vendor, model, cmd):
     # Both the server and the child are in bwrap's fresh network namespace.
     assert [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]] == ["lo"]
     assert Path("/proc/net/route").read_text().splitlines()[1:] == []
@@ -46,7 +46,7 @@ def run(vendor, cmd):
             raise AssertionError("Unix socket permitted by filter")
     except PermissionError:
         pass
-    model = "gpt-6.2-sol" if vendor == "openai" else "claude-sonnet-5-5"
+    assert model in ({"gpt-6.2-sol"} if vendor == "openai" else {"claude-sonnet-5-5", "claude-opus-5-6"})
     seen = []
 
     class Server(http.server.BaseHTTPRequestHandler):
@@ -101,4 +101,4 @@ def run(vendor, cmd):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1], sys.argv[2:])
+    run(sys.argv[1], sys.argv[2], sys.argv[3:])

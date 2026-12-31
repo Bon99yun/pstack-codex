@@ -77,10 +77,10 @@ CLAUDE_FLAGS = ["--safe-mode", "--restricted", "--setting-sources", "", "--stric
 @contextmanager
 def linux_client(vendor):
     from linux_guard import sandbox
-    name, _, _, version = CLIENTS[vendor]
+    name = CLIENTS[vendor][0]
     login = (Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "auth.json"
              if vendor == "openai" else Path.home() / ".claude" / ".credentials.json")
-    with sandbox(name, login) as build:
+    with sandbox(name, login) as (build, version):
         cmd, opts = build(False)
         require(checked([*cmd, "--version"], opts).decode().strip() == version)
         cmd, opts = build(False)
@@ -94,14 +94,14 @@ def linux_client(vendor):
             auth = json.loads(checked([*cmd, *flags, "auth", "status"], opts))
             require(auth["loggedIn"] is True and auth["authMethod"] == "claude.ai" and auth["apiProvider"] == "firstParty")
         cmd, opts = build(True)
-        yield [*cmd, *flags], opts
+        yield [*cmd, *flags], opts, version
 
 
 def offline_check(vendor):
     require(sys.platform == "linux" and sys.flags.isolated)
     from linux_guard import sandbox
-    name, _, _, version = CLIENTS[vendor]
-    with sandbox(name, None) as build:
+    name = CLIENTS[vendor][0]
+    with sandbox(name, None) as (build, version):
         cmd, opts = build(False)
         require(checked([*cmd, "--version"], opts).decode().strip() == version)
         cmd, opts = build(False)
@@ -113,6 +113,8 @@ def offline_check(vendor):
         else:
             auth = json.loads(p.stdout)
             require(auth["loggedIn"] is False and auth["authMethod"] == "none" and auth["apiProvider"] == "firstParty")
+
+    return version
 
 
 def clean_terminal():
@@ -165,7 +167,7 @@ def client(vendor):
             auth = json.loads(checked([*cmd, "auth", "status"], options))
             require(auth["loggedIn"] is True and auth["authMethod"] == "claude.ai" and auth["apiProvider"] == "firstParty")
         require(not any(work.iterdir()))
-        yield cmd, options
+        yield cmd, options, version
         if vendor == "openai":
             after = marker.lstat()
             require((before.st_ino, before.st_mtime_ns, before.st_size) ==

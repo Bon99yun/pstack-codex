@@ -158,7 +158,10 @@ def openai(cmd, options, prompt, model):
         return codex_turn(proc, start["thread"]["id"], prompt, model)
 
 
-def anthropic(cmd, options, prompt, model):
+def anthropic(cmd, options, prompt, model, version=None):
+    bundled = set()
+    if sys.platform == "linux" and version in ("2.1.354 (Claude Code)", "2.1.358 (Claude Code)"):
+        bundled.update(("cc-plugin-privacy", "cc-plugin-flag-gate", "cc-plugin-flag"))
     settings = {"enabledPlugins": {f"cc-plugin-{name}@builtin": False for name in ("agents-md", "plugin-authoring", "verbs")}}
     cmd.extend(["--tools", "", "--permission-mode", "dontAsk", "--permission-prompts", "none",
                 "--no-session-persistence", "--system-prompt", SYSTEM, "--model", model, "--effort", "low",
@@ -174,8 +177,11 @@ def anthropic(cmd, options, prompt, model):
             if kind == "system":
                 require("hook" not in msg["subtype"])
                 if msg["subtype"] == "init":
-                    require(not session_id and msg["tools"] == [] and msg["mcp_servers"] == []
-                            and all(p["name"] == "cc-plugin-privacy" for p in msg["plugins"])
+                    require(not session_id and msg.get("model", model) == model
+                            and msg["tools"] == [] and msg["mcp_servers"] == []
+                            and all((not bundled and p["name"] == "cc-plugin-privacy") or
+                                    (p["name"] in bundled and p.get("path") == "builtin"
+                                     and p.get("source") == p["name"] + "@builtin") for p in msg["plugins"])
                             and msg["permissionMode"] == "dontAsk" and Path(msg["cwd"]).resolve() == options["cwd"])
                     session_id = msg["session_id"]
             elif kind == "user":
@@ -220,8 +226,8 @@ def main():
     args = parser.parse_args()
     if args.check_client:
         require(args.send_to is None and args.model is None)
-        isolate.offline_check(args.check_client)
-        emit({"client": isolate.CLIENTS[args.check_client][-1], "login": "empty profile", "network": "isolated"})
+        version = isolate.offline_check(args.check_client)
+        emit({"client": version, "login": "empty profile", "network": "isolated"})
         return
     frame = receive()
     packet, indices = ballot.prepare(frame)
@@ -235,12 +241,14 @@ def main():
     preview = {"vendor": vendor, "model": model, "packet": packet}
     challenge = digest(encode(preview))
     confirm({**preview, "approve_sha256": challenge}, {"approve": challenge})
-    judge = openai if vendor == "openai" else anthropic
-    with isolate.client(vendor) as (cmd, options):
-        answer, wire = judge(cmd, options, public.decode(), model)
+    with isolate.client(vendor) as (cmd, options, version):
+        if vendor == "openai":
+            answer, wire = openai(cmd, options, public.decode(), model)
+        else:
+            answer, wire = anthropic(cmd, options, public.decode(), model, version)
     verdict = json.loads(answer, object_pairs_hook=ballot.unique)
     receipt = ballot.seal({"vendor": vendor, "verdict": verdict}, vendor, packet)
-    confirm({"vendor": vendor, "model": model, "client": isolate.CLIENTS[vendor][-1], "verdict": verdict,
+    confirm({"vendor": vendor, "model": model, "client": version, "verdict": verdict,
           "input_sha256": digest(public), "input_bytes": len(public), "request_sha256": digest(wire),
           "request_bytes": len(wire), **receipt}, receipt)
     emit({"indices": indices})

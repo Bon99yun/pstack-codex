@@ -1,6 +1,6 @@
 # Arena 심사를 분리해서 실행하기
 
-[설치 안내](../README.md#설치)로 `0.15.51-codex.16` 이상을 확인한다. [Arena](../pstack/skills/arena/SKILL.md)는 독립 후보를 모으고, 부모가 각 후보를 직접 검토한 뒤 최종안을 검증한다. 다른 공급자의 판정이 빠졌으면 그 사실을 결과에 남긴다.
+[설치 안내](../README.md#설치)로 `0.15.51-codex.18` 이상을 확인한다. [Arena](../pstack/skills/arena/SKILL.md)는 독립 후보를 모으고, 부모가 각 후보를 직접 검토한 뒤 최종안을 검증한다. 다른 공급자의 판정이 빠졌으면 그 사실을 결과에 남긴다.
 
 ## 일반 개발 과제
 
@@ -18,15 +18,15 @@
 | 요구 사항 | 지원 범위 |
 |---|---|
 | 실행 환경 | Python 3.9 이상, macOS의 `sandbox-exec` 및 `codesign`. macOS 27.2.1 arm64에서 확인. Linux는 Ubuntu x86-64, bubblewrap 0.9.0, Landlock과 시스템 C 컴파일러·커널 헤더, noexec인 /run/lock 필요 |
-| OpenAI 심사 | 공식 Codex CLI 0.177.4, 기존 ChatGPT 로그인. macOS는 CLI가 만든 설치 식별 파일도 필요. 확인한 모델은 `gpt-6.2-sol` |
-| Anthropic 심사 | 공식 Claude Code 2.1.347, 기존 Claude.ai 직접 로그인. 확인한 모델은 `claude-sonnet-5-5` |
+| OpenAI 심사 | macOS는 공식 Codex CLI 0.177.4, Linux는 아래 표의 버전, 기존 ChatGPT 로그인. macOS는 CLI가 만든 설치 식별 파일도 필요. 확인한 모델은 `gpt-6.2-sol` |
+| Anthropic 심사 | macOS는 공식 Claude Code 2.1.347, Linux는 아래 표의 버전, 기존 Claude.ai 직접 로그인. 확인한 모델은 `claude-sonnet-5-5` |
 | 입력 | 공개 정수식 또는 단일 Python 함수. 부모와 같은 공급자에서 독립적으로 작성한 후보 2개 이상. 두 공급자가 섞인 제출, 자유형 산문, 여러 파일, 패치와 임의 코드는 이 명령에서 지원하지 않음 |
 
 여러 공급자의 후보를 모으는 일반 Arena의 역할 선택은 유지한다. 이 명령은 모든 작성자와 심사자의 공급자를 분리할 수 있는 경우만 받는다. 관리 정책이나 후크가 문맥을 추가할 수 있는 환경, 네이티브 자식, CI, 우회 접속, 지원하지 않는 서명·버전·로그인에서는 사용하지 않는다. 환경 변수나 보안 설정을 바꿔 거부를 피하지 않는다.
 
 ### Linux에서 설치와 격리 확인
 
-`.16` 체크아웃 루트에서 아래 두 명령을 실행한다. 설치한 경우에는 `judge`를 설치된 스크립트 경로로 지정한다. 저장소에서 전체 Linux 합성 회귀는 `bash codex/ci.sh arena-linux`로 실행한다. 두 점검 명령은 통신이 차단된 네임스페이스와 빈 임시 프로필에서 실제 CLI 버전과 비로그인 상태를 검사한다.
+`.18` 체크아웃 루트에서 아래 두 명령을 실행한다. 설치한 경우에는 `judge`를 설치된 스크립트 경로로 지정한다. 저장소에서 전체 Linux 합성 회귀는 `bash codex/ci.sh arena-linux`로 실행한다. 두 점검 명령은 통신이 차단된 네임스페이스와 빈 임시 프로필에서 실제 CLI 버전과 비로그인 상태를 검사한다.
 
 ```sh
 judge="$PWD/codex/pstack/skills/arena/scripts/judge.py"
@@ -34,10 +34,16 @@ python3 -I -B "$judge" --check-client openai
 python3 -I -B "$judge" --check-client anthropic
 ```
 
+Linux .18은 아래 여섯 ELF의 플랫폼·크기·SHA-256·버전을 대조한다. macOS 핀은 위 표의 이전 버전을 유지한다. Claude Code 2.1.354와 2.1.358에서는 별도 승인한 정확한 모델 ID `claude-opus-5-6`을 지정할 수 있다. .16과 .17의 format 2 체크포인트는 .18에서 읽을 수 있다.
+
 | Ubuntu x86-64 클라이언트 | ELF SHA-256의 독립 출처 |
 |---|---|
 | Codex 0.177.4 musl | `3a06dba71debee8e224a2456767df20081b94478eae5341af05a8ba5f132885f`. [공식 릴리스](https://github.com/openai/codex/releases/tag/rust-v0.177.4)의 tar.gz SHA-256은 `ce7f935d57c42f85e579062da33705e99bd1f88dd174d2abd866db077e63d22c`이며 내부 ELF를 대조했다. |
 | Claude Code 2.1.347 glibc | `4e4eea994ca6eb684ac161b897e1871aa286d900b57cd7a0a813c96cdc394fb9`. [공식 manifest의 platforms.linux-x64.checksum](https://downloads.claude.ai/claude-code-releases/2.1.347/manifest.json)을 대조했다. |
+| Codex 0.179.0 musl | 313966136바이트, `edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316`. [공식 릴리스](https://github.com/openai/codex/releases/tag/rust-v0.179.0) |
+| Claude Code 2.1.354 glibc | 326361776바이트, `90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5`. [공식 manifest](https://downloads.claude.ai/claude-code-releases/2.1.354/manifest.json) |
+| Codex 0.180.0 musl | 317412152바이트, `046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b`. [공식 릴리스](https://github.com/openai/codex/releases/tag/rust-v0.180.0)의 tar.gz SHA-256은 `5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008`이며 내부 ELF와 [Rekor 해시](https://github.com/openai/codex/releases/download/rust-v0.180.0/codex-x86_64-unknown-linux-musl.sigstore)를 대조했다. |
+| Claude Code 2.1.358 glibc | 326460080바이트, `b4867406bbf4053e627d466a46dde08b509962e4f0cd240deefc08ed440617d5`. [공식 manifest](https://downloads.claude.ai/claude-code-releases/2.1.358/manifest.json)의 `linux-x64` 항목과 일치한다. |
 
 실행할 때마다 PATH에서 찾은 파일을 비공개 임시 폴더에 복사하고 그 파일의 해시를 검사한 뒤 같은 inode를 읽기 전용으로 마운트한다. 네임스페이스에는 빈 작업 폴더, noexec 임시 프로필, 시스템 라이브러리·CA·DNS 설정과 선택한 CLI만 제공한다. 컴파일한 Landlock 실행기는 프로젝트, 프로세스 기록과 마운트 정보 읽기를 차단한다. seccomp는 호스트 Unix 소켓 연결과 메모리 파일 생성 등을 제한한다. CLI가 사용할 수 있는 IP 네트워크는 승인 후 심사 단계에서만 열린다. 목적지별 방화벽은 적용하지 않으며 검증한 공식 클라이언트의 공급자 처리를 신뢰한다.
 

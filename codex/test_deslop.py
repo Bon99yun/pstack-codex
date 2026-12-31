@@ -9,6 +9,7 @@ from pathlib import Path
 import port
 
 GATE = port.DEST / "skills/deslop/scripts/candidate.py"
+LOG = port.DEST / "skills/show-me-your-work/scripts/log.sh"
 PARSER = """# SPDX-License-Identifier: MIT
 def parse(value):
     # The wire format forbids negative counts.
@@ -94,6 +95,91 @@ class Candidate(unittest.TestCase):
         self.gate("match", result, fail=True)
         self.assertEqual(self.git("rev-parse", "HEAD"), self.base)
         self.assertEqual(self.git("show", ":" + self.code.name), self.code.read_text().strip())
+
+    def log(self, *args, fail=False):
+        result = subprocess.run([LOG, *args], check=False, cwd=self.root, env=self.env, text=True, capture_output=True)
+        self.assertEqual(bool(result.returncode), fail, result.stderr)
+        return result.stdout.strip()
+
+    def test_commit_logs_preserve_candidate_and_resume(self):
+        digest = self.capture()
+        for name in ("decisions.tsv", ".audit/task-1.tsv"):
+            path = Path(self.log("--commit-default", name))
+            self.assertTrue(path.is_relative_to(self.home / ".local/state/pstack-logs"))
+            self.assertFalse((self.root / name).exists())
+            for n in ("first", "second"):
+                self.assertEqual(self.log("--commit-default", name), str(path))
+                self.log(path, n, "decision", "reason", "pointer", "result")
+            self.assertEqual(len(path.read_text().splitlines()), 3)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.capture(), digest)
+        self.assertFalse((self.root / ".audit").exists())
+        self.assertFalse((self.root / ".gitignore").exists())
+        self.gate("match", self.verify(digest))
+        (self.root / "unrelated").write_text("untracked")
+        self.capture(fail=True)
+
+    def test_logs_honor_ignores_explicit_paths_and_existing_files(self):
+        exclude = self.root / ".git/info/exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text(".audit/\n")
+        name = ".audit/test.tsv"
+        self.assertEqual(self.log("--commit-default", name), str(self.root / name))
+        self.log(name, "one", "d", "why", "e", "r")
+        self.assertTrue((self.root / name).is_file())
+        self.capture()
+        self.env["XDG_STATE_HOME"] = str(self.root)
+        self.log("--commit-default", "decisions.tsv", fail=True)
+        self.env["XDG_STATE_HOME"] = str(self.home / "unsafe")
+        (self.home / "unsafe").symlink_to(self.root)
+        self.log("--commit-default", "decisions.tsv", fail=True)
+        del self.env["XDG_STATE_HOME"]
+        self.log("decisions.tsv", "explicit", "d", "why", "e", "r")
+        self.log("--commit-default", "decisions.tsv", fail=True)
+        self.assertIn("explicit", (self.root / "decisions.tsv").read_text())
+        self.capture(fail=True)
+
+    def test_repro_then_fix(self):
+        self.stage("def increment(value): return value\n")
+        self.git("commit", "-qm", "bug fixture")
+        test = self.root / "test_value.py"
+        method = "test_value.Check.test_increment"
+        message = "1 != 2 : increment must advance"
+        repro = (sys.executable, "-I", "-B", GATE.with_name("expect_failure.py"), method, test.name, "6", message)
+        normal = (sys.executable, "-B", "-m", "unittest", "test_value")
+
+        def stage_test(statement, extra=""):
+            test.write_text("import unittest\nfrom parser_fixture import increment\n"
+                            "class Check(unittest.TestCase):\n    def test_increment(self):\n        " + statement +
+                            '\n        self.assertEqual(actual, 2, msg="increment must advance")\n' + extra)
+            self.git("add", "--", test.name)
+            return self.gate("snapshot", "--", test.name)
+
+        for statement, extra in (("raise RuntimeError('1 != 2')", ""), ("actual = 3", ""),
+                                 ("self.skipTest('skip')", ""), ("actual = 2", ""),
+                                 ("actual = 2", "    def setUp(self): self.fail('1 != 2 : increment must advance')\n"),
+                                 ("actual = 2", "raise SystemExit(0)\n"),
+                                 ('self.assertEqual(1, 2, msg="increment must advance")', "")):
+            red = stage_test(statement, extra)
+            self.gate("verify", red, "--", *repro, fail=True)
+        red = stage_test("actual = increment(1)")
+        self.gate("verify", red, "--", *normal, fail=True)
+        for index, wrong in ((-4, method + "_other"), (-3, self.code.name), (-2, "5"), (-1, "1 != 2")):
+            changed = list(repro)
+            changed[index] = wrong
+            self.gate("verify", red, "--", *changed, fail=True)
+        verified = self.gate("verify", red, "--", *repro)
+        self.gate("match", verified)
+        self.git("commit", "-qm", "reproduce increment")
+        self.gate("committed", verified)
+        self.stage("def increment(value): return value + 1\n")
+        green = self.capture()
+        self.gate("verify", green, "--", *repro, fail=True)
+        verified = self.gate("verify", green, "--", *normal)
+        self.gate("match", verified)
+        self.git("commit", "-qm", "fix increment")
+        self.gate("committed", verified)
+        self.assertEqual(self.git("log", "-2", "--format=%s"), "fix increment\nreproduce increment")
 
     def test_partial_and_unrelated_changes_are_preserved(self):
         self.code.write_text(PARSER + "# user WIP\n")

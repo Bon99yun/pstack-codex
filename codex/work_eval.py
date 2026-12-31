@@ -21,7 +21,7 @@ PREFIX = ("Complete the isolated fictional work using any supplied skill. Only t
 def design(version, only=None):
     config = {"mode": MODE, "model": live.MODEL, "effort": "low", "cli": version,
               "sandbox": "read-only", "approval": "never", "skill_source": "inline SKILL.md",
-              "command_sha256": ab.fingerprint(ab.command()),
+              "command_sha256": ab.fingerprint(ab.command(ab.V3)),
               "fixture_sha256": ab.fingerprint([live.sha(Path(mod.__file__).read_bytes())
                                                 for mod in (work_cases, tool_eval)])}
     if only:
@@ -55,11 +55,13 @@ def evaluate(events, project, issues):
     if (lifecycle != ["thread.started", "turn.started", "turn.completed"]
             or events[-1]["type"] != "turn.completed" or not events[0].get("thread_id")):
         raise ValueError
+    if live.invalid_error(events):
+        raise ValueError
     tid = events[0]["thread_id"]
     if project.callers and project.callers != {tid}:
         raise ValueError
     completed = []
-    for event in events:
+    for event in tool_eval.fixture_events(events):
         if event["type"] not in ("item.started", "item.completed"):
             continue
         item = event["item"]
@@ -92,7 +94,7 @@ def measure(row, prompt, expected, config):
         with tempfile.TemporaryDirectory(prefix="sample-", dir="/tmp") as tmp:
             project = work_cases.Project(row["name"], tmp)
             with tool_eval.serve(project, Path(tmp) / "rpc", issues) as flags:
-                code, raw, _ = live.execute(prompt, False, fixture_options=(*ab.OPTIONS, *flags))
+                code, raw, _ = live.execute(prompt, False, fixture_options=(*ab.COMMON_OPTIONS, *flags))
             if code:
                 row["status"] = "cli_error"
             else:

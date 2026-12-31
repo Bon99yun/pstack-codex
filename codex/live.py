@@ -34,7 +34,33 @@ def command(exe, team):
     return [*flags, "-"]
 
 
-def execute(prompt, team, *, fixture_options=()):
+class PolicyMismatch(ValueError):
+    """Public refusal code only. Never persist the startup configuration."""
+
+
+def check_text_policy(exe, work, env):
+    # Some managed permission profiles replace read-only without a JSONL warning.
+    try:
+        startup = subprocess.run([exe, "app-server", "--print-startup-config"], cwd=work, env=env,
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=20, check=True)
+        rules = json.loads(startup.stdout)["configRequirements"]["requirements"]
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError):
+        raise PolicyMismatch("policy_unverified") from None
+    if rules is None:
+        return
+    if not isinstance(rules, dict):
+        raise PolicyMismatch("policy_unverified")
+    for key, required, failure in (("allowedApprovalPolicies", "never", "approval_mismatch"),
+                                   ("allowedSandboxModes", "read-only", "sandbox_mismatch")):
+        allowed = rules.get(key)
+        if allowed is not None and (not isinstance(allowed, list) or required not in allowed):
+            raise PolicyMismatch(failure)
+    profiles = rules.get("allowedPermissionProfiles")
+    if profiles is not None and (not isinstance(profiles, dict) or profiles.get(":read-only") is not True):
+        raise PolicyMismatch("sandbox_mismatch")
+
+
+def execute(prompt, team, *, fixture_options=(), text_trial=False):
     exe = shutil.which("codex")
     if not exe or os.environ.get("CI") or os.environ.get("GITHUB_ACTIONS"):
         raise ValueError("local Codex only")
@@ -48,6 +74,8 @@ def execute(prompt, team, *, fixture_options=()):
         env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "TMPDIR": tmp, "CODEX_HOME": login, "LANG": "en_US.UTF-8"}
         argv = command(exe, team)
         argv[-1:-1] = fixture_options
+        if text_trial:
+            check_text_policy(exe, work, env)
         job = subprocess.Popen(argv, cwd=work, env=env, start_new_session=True,
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
@@ -228,12 +256,31 @@ def collaboration(items, parent):
             "verified": not bad and len(children) == 2 and collected.keys() == roles.keys()}
 
 
+def ordinary_warning(item):
+    message = item.get("message")
+    if not isinstance(message, str) or not message.strip() or message.startswith("model rerouted:"):
+        return False
+    if "severity" in item:
+        return item["severity"] == "warning"
+    # 0.177.4 omits severity even for the startup notice caused by our own flag.
+    return re.fullmatch(
+        r"Under-development features enabled: skip_host_skill_discovery\. "
+        r"Under-development features are incomplete and may behave unpredictably\. "
+        r"To suppress this warning, set `suppress_unstable_features_warning = true` in [^\r\n]+/config\.toml\.",
+        message) is not None
+
+
+def invalid_error(events):
+    return any(e["item"]["type"] == "error" and not ordinary_warning(e["item"])
+               for e in events if e["type"] in ("item.started", "item.completed"))
+
+
 def evaluate(events, name, expected, *, semantic=False):
     completed = [e["item"] for e in events if e["type"] == "item.completed"]
     tools = [item for item in completed if item["type"] not in ("error", "agent_message", "reasoning")]
     evidence = {"tools": [i.get("tool") if i.get("tool") in {"spawn_agent", "wait", "close_agent", "send_input"}
                           else "other" for i in tools],
-                "warnings": sum(i["type"] == "error" for i in completed)}
+                "warnings": sum(i["type"] == "error" and ordinary_warning(i) for i in completed)}
     if name == TEAM and events:
         evidence["trace"] = trace(events)
         evidence["team"] = collaboration(completed, events[0].get("thread_id"))
@@ -242,6 +289,8 @@ def evaluate(events, name, expected, *, semantic=False):
     if (lifecycle != ["thread.started", "turn.started", "turn.completed"]
             or events[-1]["type"] != "turn.completed" or not events[0].get("thread_id")):
         return dict(evidence, status="cli_error")
+    if invalid_error(events):
+        return dict(evidence, status="invalid_event")
     evidence["usage"] = {k: v for k, v in events[-1]["usage"].items()
                          if k.endswith("_tokens") and type(v) is int}
     started = [e["item"] for e in events if e["type"] == "item.started"
@@ -264,12 +313,35 @@ def evaluate(events, name, expected, *, semantic=False):
     return evidence
 
 
+def policy_warning(events, err):
+    messages = [e["item"].get("message") for e in events
+                if e["type"] in ("item.started", "item.completed") and e["item"]["type"] == "error"]
+    for line in err.decode(errors="replace").splitlines():
+        if line.startswith("WARNING: This thread is configured to ask a human for approval."):
+            return "approval_mismatch"
+        messages.append(re.sub(r"^(?:WARNING|Warning): ", "", line))
+    for message in messages:
+        if isinstance(message, str):
+            match = re.match(r"Configured value for `(approval_policy|permission_profile|sandbox_mode)` "
+                             r"is disallowed by requirements; falling back to required value ", message)
+            if match:
+                return "approval_mismatch" if match[1] == "approval_policy" else "sandbox_mismatch"
+    return None
+
+
 def measure(name, prompt, expected, collect=False, *, fixture_options=(), semantic=False):
     start = time.monotonic()
     try:
-        code, out, err = (execute(prompt, name == TEAM, fixture_options=fixture_options)
+        text_trial = 'approval_policy="never"' in fixture_options
+        code, out, err = (execute(prompt, name == TEAM, fixture_options=fixture_options, text_trial=text_trial)
                           if fixture_options else execute(prompt, name == TEAM))
         events = [json.loads(line) for line in out.splitlines()]
+        if text_trial:
+            mismatch = policy_warning(events, err)
+            if mismatch:
+                usage = events[-1].get("usage", {}) if events and events[-1]["type"] == "turn.completed" else {}
+                return {"status": mismatch, "seconds": round(time.monotonic() - start, 2),
+                        "usage": {k: v for k, v in usage.items() if k.endswith("_tokens") and type(v) is int}}
         evidence = evaluate(events, name, expected, semantic=semantic)
         if collect and not code and evidence["status"] == "pass":
             threads = [e["thread_id"] for e in events if e["type"] == "thread.started"]
@@ -287,6 +359,8 @@ def measure(name, prompt, expected, collect=False, *, fixture_options=(), semant
             evidence["status"] = next((key for key, markers in categories.items()
                                        if any(m in diagnostic for m in markers)), "cli_error")
             evidence["exit"] = code
+    except PolicyMismatch as exc:
+        evidence = {"status": str(exc)}
     except subprocess.TimeoutExpired:
         evidence = {"status": "timeout"}
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
@@ -403,7 +477,10 @@ def main():
                 work.mkdir(mode=0o500)
                 (Path(tmp) / "codex").mkdir()
                 env = {"HOME": tmp, "TMPDIR": tmp, "PATH": os.environ["PATH"], "CODEX_HOME": tmp + "/codex"}
-                verify.check_inline(work, env, HERE / "pstack", only=args.only, work_samples=args.ab_work)
+                try:
+                    verify.check_inline(work, env, HERE / "pstack", only=args.only, work_samples=args.ab_work)
+                except PolicyMismatch as exc:
+                    cli.error(f"cannot confirm read-only/never for text A/B: {exc}")
             suite = work_eval if args.ab_work else paired_eval
             return suite.run(folder, info["version"], args.max_tokens or paired_eval.ALLOWANCE, args.only)
         if args.deslop_behavior:

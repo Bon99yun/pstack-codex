@@ -183,8 +183,10 @@ def check_inline(work, env, cached, only=None, *, work_samples=False):
         import test_quality
         import tool_eval
         import work_eval
+    else:
+        live.check_text_policy("codex", work, env)
     suite = work_eval if work_samples else paired_eval
-    _, jobs = suite.design("loopback", only=only)
+    config, jobs = suite.design("loopback", only=only)
     context = {}
 
     def respond(_):
@@ -202,7 +204,9 @@ def check_inline(work, env, cached, only=None, *, work_samples=False):
                               timeout=25, text=True, capture_output=True, check=False)
 
     with capture(respond) as (requests, number):
-        args = [*paired_eval.command()[:-1],
+        argv = paired_eval.command(paired_eval.V3 if work_samples else paired_eval.MODE)
+        assert config["command_sha256"] == paired_eval.fingerprint(argv)
+        args = [*argv[:-1],
                 "-c", 'model_provider="fixture"', "-c", 'model_providers.fixture.name="Fixture"',
                 "-c", f'model_providers.fixture.base_url="http://127.0.0.1:{number}/v1"',
                 "-c", 'model_providers.fixture.wire_api="responses"']
@@ -220,6 +224,10 @@ def check_inline(work, env, cached, only=None, *, work_samples=False):
             else:
                 result = invoke_pair(prompt, [])
                 assert result.returncode == 0 and len(requests) == 1, info["name"]
+                events = [json.loads(line) for line in result.stdout.splitlines()]
+                mismatch = live.policy_warning(events, result.stderr.encode())
+                if mismatch:
+                    raise live.PolicyMismatch(mismatch)
             request = requests[0]
             requests.clear()
             assert request["model"] == live.MODEL and request["reasoning"]["effort"] == "low"
@@ -228,7 +236,11 @@ def check_inline(work, env, cached, only=None, *, work_samples=False):
             text = "\n".join(x.get("text", "") for message in messages for x in message.get("content", []))
             body = (cached / "skills" / info["name"] / "SKILL.md").read_text()
             assert "<name>pstack:" not in text and "<name>skill-creator</name>" not in text
-            assert "`sandbox_mode` is `read-only`" in text
+            permissions = "\n".join(x.get("text", "") for m in messages[:-1] if m.get("role") == "developer"
+                                    for x in m.get("content", []))
+            assert f"`sandbox_mode` is `{config['sandbox']}`" in permissions
+            assert f"Approval policy is currently {config['approval']}." in permissions
+            assert "# Escalation Requests" not in permissions and "ask a human for approval" not in result.stderr
             if work_samples:
                 assert "mcp__fixture" in json.dumps(messages[:-1])
             assert text.count(body) == int(info["arm"] == "with"), info["name"]

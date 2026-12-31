@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 REMOTE = "personal-pstack"
 URL = "https://github.com/Bon99yun/pstack-codex.git"
-BRANCH = "refs/heads/pstack-codex"
+BRANCH = "refs/heads/main"
 WORKFLOW = ".github/workflows/pstack-codex.yml"
 ZERO = "0" * 40
 
@@ -49,7 +49,7 @@ def check_guides(head, names):
             url = urlsplit(link)
             path = unquote(url.path)
             if url.netloc == "github.com" and re.match(
-                    r"^/Bon99yun/pstack-codex/(blob|tree)/pstack-codex/", path):
+                    r"^/Bon99yun/pstack-codex/(blob|tree)/main/", path):
                 path = path.split("/", 5)[5]
             elif not url.scheme and not url.netloc and path:
                 path = posixpath.normpath(posixpath.join(posixpath.dirname(name), path))
@@ -144,7 +144,7 @@ def remote_tip():
 
 def hook(install):
     if sys.platform != "darwin" or git("symbolic-ref", "HEAD") != BRANCH:
-        raise SystemExit("Install or remove the gate on the pstack-codex Mac worktree")
+        raise SystemExit("Install or remove the gate on the main Mac worktree")
     if subprocess.run(["git", "config", "--get", "core.hooksPath"], check=False,
                       stdout=subprocess.DEVNULL).returncode != 1:
         raise SystemExit("Custom hooks path. Keep it and use the explicit check command.")

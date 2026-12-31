@@ -42,7 +42,6 @@ from pstack_rpc import (
     Transient,
     Unreaped,
     check_policy,
-    check_worker,
     inspect_host,
     server,
     validate_route,
@@ -566,10 +565,7 @@ class Run:
     async def execute(self, task, row, attempt, cwd):
         writing = bool(task["write_paths"])
         async with server(self.exe, cwd, self.lock, worker=True) as rpc:
-            config = await rpc.config(cwd)
-            require((config.get("agents") or {}).get("enabled") is False, "cannot disable nested agents")
-            reply = await rpc.start(cwd, row["route"], readonly=not writing)
-            check_worker(reply, self.parent, row["route"], writing)
+            reply = await rpc.start_worker(cwd, row["route"], self.parent, writing)
             tid = reply["thread"]["id"]
             attempt.update(thread_id=tid, model=reply["model"], effort=reply.get("reasoningEffort"))
             self.persist()

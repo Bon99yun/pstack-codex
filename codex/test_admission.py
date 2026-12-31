@@ -103,15 +103,13 @@ class Pressure(unittest.IsolatedAsyncioTestCase):
                     return {"thread": {"id": "a"}, "model": "fixture"}
 
                 rpc = AsyncMock()
-                rpc.config.return_value = {"agents": {"enabled": False}}
-                rpc.start.side_effect = overrun
+                rpc.start_worker.side_effect = overrun
                 if stage == "launch":
                     overrun()
-                with patch("pstack_jobs.git_step", return_value=run.state["owner"]), patch(
-                        "pstack_jobs.check_worker"), patch("pstack_jobs.server") as server:
+                with patch("pstack_jobs.git_step", return_value=run.state["owner"]), patch("pstack_jobs.server") as server:
                     server.return_value.__aenter__.return_value = rpc
                     await run.consume(run.tasks["a"], row, waiting)
-                self.assertEqual(rpc.start.await_count, int(stage == "turn"))
+                self.assertEqual(rpc.start_worker.await_count, int(stage == "turn"))
                 rpc.turn.assert_not_awaited()
                 self.assertEqual(row["status"], "blocked")
                 self.assertIn("before dispatch", row["handoff"])

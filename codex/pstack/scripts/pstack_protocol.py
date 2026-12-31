@@ -84,8 +84,10 @@ def contract(directory, flags):
     def method(section, group, key, binding):
         matches = [o.get("properties", {}) for o in read(group).get("oneOf", [])
                    if key in o.get("properties", {}).get("method", {}).get("enum", [])]
-        check(section, len(matches) == 1 and matches[0].get("params", {}).get("$ref")
-              == "#/definitions/" + binding, group + "." + key)
+        params = matches[0].get("params", {}) if len(matches) == 1 else {}
+        valid = (params.get("type") == "null" if binding is None
+                 else params.get("$ref") == "#/definitions/" + binding)
+        check(section, valid, group + "." + key)
 
     for section, methods in {
         "managed": ["initialize", "config/read", "model/list", "thread/start", "turn/start", "turn/interrupt"],
@@ -120,6 +122,12 @@ def contract(directory, flags):
 
     fields("managed", "v2/ConfigReadParams", {"cwd": "string"}, send=["cwd"])
     fields("managed", "v2/ConfigReadResponse", {"config": "object"}, required=["config"])
+    method("managed", "ClientRequest", "configRequirements/read", None)
+    requirements = "v2/ConfigRequirementsReadResponse"
+    props = fields("managed", requirements, {"requirements": "object"})
+    rules = [node for node in nodes(read(requirements), props.get("requirements")) if "properties" in node]
+    fields("managed", requirements, {"allowedApprovalsReviewers": "array"},
+           spec=rules[0] if len(rules) == 1 else {})
     fields("managed", "v2/ModelListParams", {"includeHidden": "boolean", "cursor": "string", "limit": "integer"},
            send=["includeHidden", "limit"])
     fields("managed", "v2/ModelListResponse", {"data": "array", "nextCursor": "string"}, required=["data"])
@@ -131,13 +139,13 @@ def contract(directory, flags):
            required=["reasoningEffort"])
     start = fields("managed", "v2/ThreadStartParams",
                    {"model": "string", "config": "object", "sandbox": "string", "cwd": "string",
-                    "allowProviderModelFallback": "boolean", "ephemeral": "boolean"},
+                    "allowProviderModelFallback": "boolean", "ephemeral": "boolean", "approvalsReviewer": "string"},
                    send=["cwd", "ephemeral", "allowProviderModelFallback"])
     check("managed", "read-only" in values(read("v2/ThreadStartParams"), start.get("sandbox")), "SandboxMode.read-only")
     fields("managed", "v2/ThreadStartResponse",
            {"thread": "object", "cwd": "string", "model": "string", "modelProvider": "string",
-            "reasoningEffort": "string", "approvalPolicy": None, "sandbox": "object"},
-           required=["thread", "cwd", "model", "modelProvider", "approvalPolicy", "sandbox"])
+            "reasoningEffort": "string", "approvalPolicy": None, "approvalsReviewer": "string", "sandbox": "object"},
+           required=["thread", "cwd", "model", "modelProvider", "approvalPolicy", "approvalsReviewer", "sandbox"])
     fields("managed", "v2/ThreadStartResponse", {"id": "string"},
            spec=read("v2/ThreadStartResponse").get("definitions", {}).get("Thread", {}), required=["id"])
     params = fields("managed", "v2/TurnStartParams", {"threadId": "string", "input": "array", "outputSchema": None},
@@ -233,8 +241,13 @@ def contract(directory, flags):
            "itemsView": "string"}, send=["threadId", "limit", "itemsView"])
     doc = read("v2/ThreadTurnsListParams")
     check("history", "full" in values(doc, doc.get("properties", {}).get("itemsView")), "itemsView.full")
+    doc = read("v2/ThreadTurnsListResponse")
+    data = doc.get("properties", {}).get("data")
+    turn_item = data.get("items") if isinstance(data, dict) else None
+    ref = turn_item.get("$ref") if isinstance(turn_item, dict) else None
+    turns = nodes(doc, turn_item) if isinstance(ref, str) and ref.startswith("#/definitions/") else []
     fields("history", "v2/ThreadTurnsListResponse", {"id": "string", "status": "string", "items": "array"},
-           spec=read("v2/ThreadTurnsListResponse").get("definitions", {}).get("ThreadTurnsListTurn", {}),
+           spec=turns[0] if len(turns) == 1 else {},
            required=["id", "items", "status"])
     fields("history", "v2/ThreadTurnsListResponse", {"data": "array", "nextCursor": "string"}, required=["data"])
     name = "v2/ThreadTokenUsageUpdatedNotification"
@@ -279,7 +292,8 @@ def capabilities():
         except (AttributeError, KeyError, IndexError, TypeError, ValueError, RecursionError):
             raise Refusal("invalid Codex protocol schema, do not dispatch affected work") from None
     return dict(info, executable=exe, version=version, schema="experimental-v2",
-                version_tested=version == "codex-cli 0.177.4", exec_output_schema="--output-schema" in flags["exec"])
+                version_tested=version in ("codex-cli 0.177.4", "codex-cli 0.179.0", "codex-cli 0.180.0"),
+                exec_output_schema="--output-schema" in flags["exec"])
 
 
 def preflight():

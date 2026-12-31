@@ -254,6 +254,35 @@ def serve(fixture, path, issues):
             thread.join()
 
 
+def fixture_events(events):
+    """Remove only matched exec envelopes around successful fixture MCP calls."""
+    outer_id = None
+    completed = False
+    for event in events:
+        kind = event["type"]
+        if kind in ("item.started", "item.completed"):
+            item = event["item"]
+            if item["type"] == "tool_call" and item.get("tool") == "exec":
+                if kind == "item.started":
+                    if outer_id is not None or not item.get("id"):
+                        raise ValueError("ambiguous exec start")
+                    outer_id = item["id"]
+                    completed = False
+                else:
+                    if outer_id is None or item.get("id") != outer_id or not completed:
+                        raise ValueError("unverified fixture exec")
+                    outer_id = None
+                continue
+            if outer_id is not None:
+                if item["type"] != "mcp_tool_call" or item.get("server") != "fixture":
+                    raise ValueError("unexpected activity in fixture exec")
+                if kind == "item.completed" and item.get("status") == "completed":
+                    completed = True
+        yield event
+    if outer_id is not None:
+        raise ValueError("incomplete fixture exec")
+
+
 def run(folder, version, team):
     mode = "native-pair" if team else "deslop-tools"
     path = folder / (mode + ".json")
@@ -277,7 +306,9 @@ def run(folder, version, team):
             else:
                 data["usage"] = {k: v for k, v in events[-1]["usage"].items()
                                  if k.endswith("_tokens") and type(v) is int}
-            for event in events:
+            if live.invalid_error(events):
+                issues.append("invalid_event")
+            for event in fixture_events(events):
                 if event["type"] != "item.completed":
                     continue
                 item = event["item"]

@@ -138,16 +138,46 @@ class Session:
                 return models
         raise Refusal("incomplete model catalog")
 
-    async def start(self, cwd, route, readonly=False):
+    async def review_policy(self, config, reviewer):
+        require(reviewer in ("user", "auto_review", "guardian_subagent"), "unknown approval reviewer")
+        requested = config.get("approvals_reviewer")
+        require(requested is None or requested == reviewer, "configured approval reviewer differs from host")
+        result = await self.call("configRequirements/read", None)
+        rules = result.get("requirements")
+        require("requirements" in result and (rules is None or isinstance(rules, dict)),
+                "cannot verify managed approval requirements")
+        allowed = (rules or {}).get("allowedApprovalsReviewers")
+        require(allowed is None or isinstance(allowed, list) and reviewer in allowed,
+                "managed policy forbids host approval reviewer")
+        return (requested, allowed, config.get("approval_policy"), config.get("default_permissions"),
+                config.get("sandbox_mode"), config.get("sandbox_workspace_write"))
+
+    async def start(self, cwd, route, readonly=False, reviewer=None):
         params = {"cwd": str(cwd), "ephemeral": True, "allowProviderModelFallback": False}
         if readonly:
             params["sandbox"] = "read-only"
+            if reviewer is not None:
+                params["approvalsReviewer"] = reviewer
         if "model" in route:
             params["model"] = route["model"]
         if "effort" in route:
             params["config"] = {"model_reasoning_effort": route["effort"]}
         reply = await self.call("thread/start", params)
         require(Path(reply["cwd"]).resolve() == cwd, "Codex selected another working directory")
+        return reply
+
+    async def check_worker_config(self, cwd, parent):
+        config = await self.config(cwd)
+        require((config.get("agents") or {}).get("enabled") is False, "cannot disable nested agents")
+        require(await self.review_policy(config, parent["approvalsReviewer"]) == parent["reviewPolicy"],
+                "worker approval or sandbox configuration changed")
+
+    async def start_worker(self, cwd, route, parent, writing):
+        await self.check_worker_config(cwd, parent)
+        reply = await self.start(cwd, route, readonly=not writing, reviewer=parent["approvalsReviewer"])
+        check_worker(reply, parent, route, writing)
+        # An explicit reviewer could mask a setting changed during thread/start.
+        await self.check_worker_config(cwd, parent)
         return reply
 
     async def turn(self, tid, prompt, record, usage):
@@ -208,6 +238,7 @@ async def inspect_host(exe, root, lock=None):
         config = await rpc.config(root)
         models = await rpc.catalog()
         parent = await rpc.start(root, {})
+        parent["reviewPolicy"] = await rpc.review_policy(config, parent.get("approvalsReviewer"))
         # Standalone role files apply after Codex resolves its subagent defaults.
         defaults = config.get("agents") or {}
         submodel = defaults.get("default_subagent_model")
@@ -217,6 +248,11 @@ async def inspect_host(exe, root, lock=None):
                 rpc.default_efforts.get(submodel) if submodel else parent.get("reasoningEffort")),
         }
     return config, parent, models
+
+
+async def probe_reader(exe, root, parent):
+    async with server(exe, root, worker=True) as rpc:
+        await rpc.start_worker(root, {}, parent, writing=False)
 
 
 def check_policy(config, parent, plan):

@@ -71,7 +71,7 @@ def dispatch(args):
     from pstack_contract import PLUGIN, ROLES, ROOT, plan_from, read_json, routes
     from pstack_git import check_scopes, exclusive, project_root, saved_patch, transfer
     from pstack_jobs import Run, cancel, live, load, location, report, save
-    from pstack_rpc import check_policy, validate_route
+    from pstack_rpc import check_policy, probe_reader, validate_route
 
     root = Path.cwd().resolve()
     action = args.command
@@ -101,10 +101,19 @@ def dispatch(args):
                 check_policy(config, parent, {"max_parallel": 1, "tasks": []})
             except Refusal:
                 effective = None
+            else:
+                try:
+                    asyncio.run(asyncio.wait_for(probe_reader(info["executable"], cwd, parent), 25))
+                    info["readonly_probe"] = "ok"
+                except Refusal as exc:
+                    info["readonly_probe"] = str(exc)
+                    info["managed"] = False
+                    info["issues"]["managed"].append(str(exc))
+                    effective = None
             if effective is not None:
                 effective = min(effective, cap if cap is not None else 8, 8)
             info.update(model=parent["model"], effort=parent.get("reasoningEffort"),
-                        sandbox=parent["sandbox"]["type"], models=models,
+                        sandbox=parent["sandbox"]["type"], models=models, approvals_reviewer=parent["approvalsReviewer"],
                         approval=parent["approvalPolicy"], agents_enabled=agents.get("enabled") is not False,
                         host_cap=cap, host_depth=agents.get("max_depth"), parallel_limit=effective,
                         subagent_model=agents.get("default_subagent_model"),
