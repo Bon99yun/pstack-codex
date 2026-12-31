@@ -1,4 +1,4 @@
-"""Check an explicit commit range on a trusted Mac. Never run this from a Git hook."""
+"""Plan Ubuntu checks or check a commit range on a trusted Mac. Never run this from a Git hook."""
 import argparse
 import os
 import posixpath
@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlsplit
 REMOTE = "personal-pstack"
 URL = "https://github.com/Bon99yun/pstack-codex.git"
 BRANCH = "refs/heads/main"
-WORKFLOW = ".github/workflows/pstack-codex.yml"
+LINUX_PATHS = "codex/ci/linux-paths.txt"
 ZERO = "0" * 40
 
 
@@ -59,13 +59,20 @@ def check_guides(head, names):
                 git("cat-file", "-e", f"{head}:{path.rstrip('/')}")
 
 
-def linux_paths(workflow):
-    # The unit suite compares this dependency-free subset to parsed YAML.
-    block = workflow.split("\n    paths:\n", 1)[1].split("\n  workflow_dispatch:", 1)[0]
-    patterns = re.findall(r"^      - '([!a-zA-Z0-9_./*-]+)'$", block, re.MULTILINE)
-    if not patterns or len(patterns) != len(block.splitlines()):
-        raise SystemExit("Unsupported push.paths syntax. Update the routing test and Mac planner.")
+def linux_paths(head):
+    patterns = git("show", f"{head}:{LINUX_PATHS}").splitlines()
+    if not patterns or not all(re.fullmatch(r"!?[a-zA-Z0-9_./*-]+", p) for p in patterns):
+        raise SystemExit(f"Unsupported path pattern in {LINUX_PATHS}")
     return patterns
+
+
+def github_scope(base, head):
+    # A new branch or a force push can leave the previous tip unavailable.
+    if not re.fullmatch("[0-9a-f]{40}", base) or base == ZERO or subprocess.run(
+            ["git", "cat-file", "-e", f"{base}^{{commit}}"], stderr=subprocess.DEVNULL, check=False).returncode:
+        print("Previous tip unavailable, running all Ubuntu checks", file=sys.stderr)
+        return "full"
+    return scope(changed(base, head), linux_paths(head))
 
 
 def linux(name, patterns):
@@ -165,9 +172,12 @@ def hook(install):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["plan", "auto", "full", "push", "install-hook", "remove-hook"])
+    parser.add_argument("mode", choices=["github", "plan", "auto", "full", "push", "install-hook", "remove-hook"])
     parser.add_argument("--base", help="local comparison ref for plan or auto")
     args = parser.parse_args()
+    if args.mode == "github":
+        print(github_scope(os.environ.get("BEFORE", ""), os.environ["GITHUB_SHA"]))
+        return
     if args.mode in {"install-hook", "remove-hook"}:
         return hook(args.mode == "install-hook")
     if args.base and args.mode not in {"plan", "auto"}:
@@ -178,8 +188,7 @@ def main():
     if base != ZERO:
         subprocess.run(["git", "merge-base", "--is-ancestor", base, head], check=True)
     names = changed(base, head)
-    level = scope(names, linux_paths(git("show", f"{head}:{WORKFLOW}")),
-                  args.mode == "full" or base == ZERO)
+    level = scope(names, linux_paths(head), args.mode == "full" or base == ZERO)
     print(f"{base}..{head} ({len(names)} files) Mac: {level}", flush=True)
     if args.mode == "plan" or (head == base and args.mode != "full"):
         return

@@ -2,56 +2,52 @@ name: pstack Codex regression
 on:
   push:
     branches: [main]
-    # Tag pushes bypass paths. Include the plugin's own X.Y.Z-codex.N versions.
+    # Include the plugin's own X.Y.Z-codex.N versions.
     tags:
       - 'pstack-codex-v[0-9]+.[0-9]+.[0-9]+'
       - 'pstack-codex-v[0-9]+.[0-9]+.[0-9]+-codex.[0-9]+'
-    # Keep these globs in sync with the Mac plan (see codex/test_ci.py).
-    paths:
-      - '.github/workflows/**'
-      - '.github/actions/**'
-      - '.agents/plugins/**'
-      - 'codex/pstack/.codex-plugin/**'
-      - 'pstack/plugin.json'
-      - 'codex/sources.json'
-      - 'codex/ci/**'
-      - 'codex/pstack/scripts/**'
-      - 'codex/**.py'
-      - '!codex/guidance.py'
-      - '!codex/review_live.py'
-      - '!codex/pstack/scripts/pstack_flow.py'
-      - '!codex/pstack/scripts/pstack_usage.py'
-      - '!codex/pstack/scripts/update-inputs.json'
-      - 'codex/**.sh'
-      - 'codex/pre-push'
-      - 'codex/pstack/skills/**/scripts/**'
-      - 'pstack/skills/**/scripts/**'
-      - 'codex/**.lock'
-      - 'codex/requirements*.txt'
-      - 'codex/pyproject.toml'
-      - 'codex/package*.json'
-      - 'codex/.python-version'
-      - 'codex/.node-version'
-      - 'requirements*.txt'
-      - 'pyproject.toml'
-      - 'uv.lock'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'bun.lock'
-      - '.python-version'
-      - '.node-version'
-      - '.gitattributes'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  regression:
+  plan:
     if: >-
       github.repository == 'Bon99yun/pstack-codex' && !github.event.deleted &&
       (github.ref == 'refs/heads/main' ||
        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pstack-codex-v')))
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.route.outputs.scope }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select Ubuntu checks
+        id: route
+        env:
+          BEFORE: ${{ github.event.before }}
+        shell: bash
+        run: |
+          scope=full
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == branch ]]; then
+            scope=$(python3 -I codex/local_ci.py github)
+          fi
+          case "$scope" in
+            full) decision="run native, unit and tools" ;;
+            docs|feature) decision="skip native, unit and tools" ;;
+            *) echo "Invalid CI scope" >&2; exit 1 ;;
+          esac
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Ubuntu regression ($scope): $decision" >> "$GITHUB_STEP_SUMMARY"
+
+  regression:
+    needs: plan
+    if: needs.plan.outputs.scope == 'full'
     strategy:
       fail-fast: false
       matrix:

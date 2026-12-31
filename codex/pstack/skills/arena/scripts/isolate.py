@@ -10,7 +10,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-from ballot import require
+from ballot import require, unique
 
 # No project, user settings, plugin cache, previous temp files or parent pipes.
 # Only the official client uses its existing login. No credential handling here.
@@ -39,9 +39,25 @@ ANTHROPIC = """
 (allow process-exec (literal "/usr/bin/security"))
 (allow file-read* (subpath (string-append (param "OWNER") "/Library/Keychains")))
 """
+OFFLINE = """
+(deny network* (with no-report))
+(deny file-read* (subpath "/Library/Keychains") (subpath "/System/Library/Keychains") (with no-report))
+(deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.securityd.xpc")
+                  (global-name "com.apple.secd") (global-name "com.apple.secd.xpc"))
+"""
+
+# macOS authenticates signed builds, including different official packaging.
+# Linux independently binds each version to the size and digest in linux_guard.
+PRIVACY = ("cc-plugin-privacy",)
+WITH_FLAGS = (*PRIVACY, "cc-plugin-flag-gate", "cc-plugin-flag")
+MAC_CLAUDE = {
+    "2.1.347 (Claude Code)": PRIVACY,
+    "2.1.358 (Claude Code)": WITH_FLAGS,
+}
+CLAUDE_PLUGINS = {"darwin": MAC_CLAUDE, "linux": {**MAC_CLAUDE, "2.1.354 (Claude Code)": WITH_FLAGS}}
 CLIENTS = {
-    "openai": ("codex", "codex", "2DC432GLL2", "codex-cli 0.177.4"),
-    "anthropic": ("claude", "com.anthropic.claude-code", "Q6L2SF6YDW", "2.1.347 (Claude Code)"),
+    "openai": ("codex", "codex", "2DC432GLL2", ("codex-cli 0.177.4", "codex-cli 0.180.0")),
+    "anthropic": ("claude", "com.anthropic.claude-code", "Q6L2SF6YDW", tuple(MAC_CLAUDE)),
 }
 
 
@@ -74,6 +90,26 @@ def claude_environment(env, scratch):
 CLAUDE_FLAGS = ["--safe-mode", "--restricted", "--setting-sources", "", "--strict-mcp-config"]
 
 
+def check_login(vendor, cmd, opts):
+    if vendor == "openai":
+        status = checked([*cmd, "login", "status"], opts, subprocess.STDOUT)
+        require(status.splitlines()[-1:] == [b"Logged in using ChatGPT"])
+    else:
+        auth = json.loads(checked([*cmd, "auth", "status"], opts), object_pairs_hook=unique)
+        require(auth["loggedIn"] is True and auth["authMethod"] == "claude.ai" and auth["apiProvider"] == "firstParty")
+
+
+def check_empty(vendor, cmd, opts):
+    args = ["login", "status"] if vendor == "openai" else ["auth", "status"]
+    p = subprocess.run([*cmd, *args], **opts, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
+    require(p.returncode == 1)
+    if vendor == "openai":
+        require(p.stderr.splitlines()[-1:] == [b"Not logged in"])
+    else:
+        auth = json.loads(p.stdout, object_pairs_hook=unique)
+        require(auth["loggedIn"] is False and auth["authMethod"] == "none" and auth["apiProvider"] == "firstParty")
+
+
 @contextmanager
 def linux_client(vendor):
     from linux_guard import sandbox
@@ -84,35 +120,31 @@ def linux_client(vendor):
         cmd, opts = build(False)
         require(checked([*cmd, "--version"], opts).decode().strip() == version)
         cmd, opts = build(False)
-        if vendor == "openai":
-            status = checked([*cmd, "login", "status"], opts, subprocess.STDOUT)
-            require(status.splitlines()[-1:] == [b"Logged in using ChatGPT"])
-            flags = []
-        else:
+        flags = []
+        if vendor == "anthropic":
             claude_environment(opts["env"], "/tmp")
             flags = CLAUDE_FLAGS
-            auth = json.loads(checked([*cmd, *flags, "auth", "status"], opts))
-            require(auth["loggedIn"] is True and auth["authMethod"] == "claude.ai" and auth["apiProvider"] == "firstParty")
+        check_login(vendor, [*cmd, *flags], opts)
         cmd, opts = build(True)
         yield [*cmd, *flags], opts, version
 
 
 def offline_check(vendor):
-    require(sys.platform == "linux" and sys.flags.isolated)
+    require(sys.flags.isolated)
+    if sys.platform == "darwin":
+        with mac_client(vendor, offline=True) as (_, _, version):
+            return version
+    require(sys.platform == "linux")
     from linux_guard import sandbox
     name = CLIENTS[vendor][0]
     with sandbox(name, None) as (build, version):
         cmd, opts = build(False)
         require(checked([*cmd, "--version"], opts).decode().strip() == version)
         cmd, opts = build(False)
-        args = ["login", "status"] if vendor == "openai" else [*CLAUDE_FLAGS, "auth", "status"]
-        p = subprocess.run([*cmd, *args], **opts, stdin=subprocess.DEVNULL, capture_output=True, timeout=15, check=False)
-        require(p.returncode == 1)
-        if vendor == "openai":
-            require(p.stderr.splitlines()[-1:] == [b"Not logged in"])
-        else:
-            auth = json.loads(p.stdout)
-            require(auth["loggedIn"] is False and auth["authMethod"] == "none" and auth["apiProvider"] == "firstParty")
+        if vendor == "anthropic":
+            claude_environment(opts["env"], "/tmp")
+            cmd.extend(CLAUDE_FLAGS)
+        check_empty(vendor, cmd, opts)
 
     return version
 
@@ -122,15 +154,17 @@ def clean_terminal():
     require(not any(os.environ.get(k) for k in ("CODEX_THREAD_ID", "CLAUDECODE", "CI")))
 
 
-@contextmanager
 def client(vendor):
     clean_terminal()
     if sys.platform == "linux":
-        with linux_client(vendor) as verified:
-            yield verified
-        return
+        return linux_client(vendor)
+    return mac_client(vendor, offline=False)
+
+
+@contextmanager
+def mac_client(vendor, *, offline):
     require(sys.platform == "darwin")
-    name, identifier, team, version = CLIENTS[vendor]
+    name, identifier, team, versions = CLIENTS[vendor]
     binary = Path(shutil.which(name)).resolve(strict=True)
     with tempfile.TemporaryDirectory(dir="/tmp") as temp:
         root = Path(temp).resolve()
@@ -142,7 +176,13 @@ def client(vendor):
         signature = f'anchor apple generic and identifier "{identifier}" and certificate leaf[subject.OU] = "{team}"'
         checked(["/usr/bin/codesign", "--verify", "-R=" + signature, binary], options)
         guard = ["-D", f"PROJECT={Path.cwd()}", "-D", f"WORK={work}", "-D", f"TMP={scratch}"]
-        if vendor == "openai":
+        if offline:
+            # No owner, login files, security executable or Keychain allowance.
+            env.update(HOME=str(scratch), CODEX_HOME=str(scratch / ".codex"),
+                       USER="fixture", LOGNAME="fixture", SHELL="/bin/zsh", DISABLE_AUTOUPDATER="1")
+            (scratch / ".codex").mkdir(mode=0o700)
+            guard.extend(["-p", POLICY + OFFLINE])
+        elif vendor == "openai":
             profile = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve(strict=True)
             # The CLI opens this existing installation marker read/write. Refuse
             # creation, links or a changed marker, and never read its contents.
@@ -155,20 +195,23 @@ def client(vendor):
         else:
             env.update(HOME=str(Path.home()), USER=os.environ["USER"], LOGNAME=os.environ["LOGNAME"],
                        SHELL="/bin/zsh", DISABLE_AUTOUPDATER="1")
-            claude_environment(env, scratch)
             guard.extend(["-D", f"OWNER={Path.home()}", "-p", POLICY + ANTHROPIC])
+        if vendor == "anthropic":
+            claude_environment(env, scratch)
         probe(guard, options, root)
         cmd = command(guard, binary)
-        require(checked([*cmd, "--version"], options).decode().strip() == version)
-        if vendor == "openai":
-            require(b"Logged in using ChatGPT" in checked([*cmd, "login", "status"], options, subprocess.STDOUT))
-        else:
+        version = checked([*cmd, "--version"], options).decode().removesuffix("\n")
+        require(version in versions)
+        if vendor == "anthropic":
             cmd.extend(CLAUDE_FLAGS)
-            auth = json.loads(checked([*cmd, "auth", "status"], options))
-            require(auth["loggedIn"] is True and auth["authMethod"] == "claude.ai" and auth["apiProvider"] == "firstParty")
+        if offline:
+            check_empty(vendor, cmd, options)
+        else:
+            check_login(vendor, cmd, options)
         require(not any(work.iterdir()))
         yield cmd, options, version
-        if vendor == "openai":
+        require(not any(work.iterdir()))
+        if not offline and vendor == "openai":
             after = marker.lstat()
             require((before.st_ino, before.st_mtime_ns, before.st_size) ==
                     (after.st_ino, after.st_mtime_ns, after.st_size))

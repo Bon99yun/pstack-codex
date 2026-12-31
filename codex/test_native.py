@@ -90,7 +90,7 @@ class Project:
         for invalid in ("../statechart", "missing", "pstack:statechart"):
             self.run(sys.executable, self.locator, "--skill", invalid, code=1)
         if getattr(args, "upgrade", False):
-            assert self.cli("agents", "status")["version"] == "0.15.51-codex.16"
+            assert self.cli("agents", "status")["version"] == "0.15.51-codex.18"
             assert self.cli("agents", "update")["version"] == installed["version"]
             assert len(self.cli("agents", "remove")["removed"]) == 7
         self.config = self.codex / "config.toml"
@@ -111,7 +111,8 @@ class Project:
                                   (13, "f3c1f7981b4502644268f01b329c200b77b77bf4"),
                                   (14, "e698918eb5efd84235248ac459ef952e14278ccf"),
                                   (15, "8bebf1fef76c0b042a36908965474eeb46012c8c"),
-                                  (16, "bf874d1f6a0e3cf94fb79856de5fc7ce9166086c")):
+                                  (16, "bf874d1f6a0e3cf94fb79856de5fc7ce9166086c"),
+                                  (18, "9f2bde6edf1312498764206442f57d903f1ebf77")):
             archive = subprocess.check_output(
                 ["git", "archive", revision, ".agents/plugins/marketplace.json", "codex/pstack"],
                 cwd=port.HERE.parent, env=self.env)
@@ -131,7 +132,7 @@ class Project:
                 assert not old_path.exists()
             shutil.rmtree(source / "codex/pstack")
         shutil.copytree(port.DEST, source / "codex/pstack")
-        print("isolated .7, .10, .11, .12, .13, .14, .15 and .16 discovery passed, refreshing the local marketplace in place", flush=True)
+        print("isolated .7, .10, .11, .12, .13, .14, .15, .16 and .18 discovery passed, refreshing the local marketplace in place", flush=True)
 
     def run(self, *cmd, code=0, error=None):
         r = subprocess.run(cmd, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=180, check=False)
@@ -1133,7 +1134,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default=str(port.HERE.parent))
     parser.add_argument("--ref")
-    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12, .13, .14, .15 and .16 releases")
+    parser.add_argument("--upgrade", action="store_true", help="upgrade local .7, .10, .11, .12, .13, .14, .15, .16 and .18 releases")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="pstack native ") as tmp:
         project = Project(Path(tmp).resolve(), options)

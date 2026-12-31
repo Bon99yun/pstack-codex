@@ -1,6 +1,6 @@
 # Arena 심사를 분리해서 실행하기
 
-[설치 안내](../README.md#설치)로 `0.15.51-codex.18` 이상을 확인한다. [Arena](../pstack/skills/arena/SKILL.md)는 독립 후보를 모으고, 부모가 각 후보를 직접 검토한 뒤 최종안을 검증한다. 다른 공급자의 판정이 빠졌으면 그 사실을 결과에 남긴다.
+[설치 안내](../README.md#설치)로 `0.15.51-codex.19` 이상을 확인한다. [Arena](../pstack/skills/arena/SKILL.md)는 독립 후보를 모으고, 부모가 각 후보를 직접 검토한 뒤 최종안을 검증한다. 다른 공급자의 판정이 빠졌으면 그 사실을 결과에 남긴다.
 
 ## 일반 개발 과제
 
@@ -18,15 +18,15 @@
 | 요구 사항 | 지원 범위 |
 |---|---|
 | 실행 환경 | Python 3.9 이상, macOS의 `sandbox-exec` 및 `codesign`. macOS 27.2.1 arm64에서 확인. Linux는 Ubuntu x86-64, bubblewrap 0.9.0, Landlock과 시스템 C 컴파일러·커널 헤더, noexec인 /run/lock 필요 |
-| OpenAI 심사 | macOS는 공식 Codex CLI 0.177.4, Linux는 아래 표의 버전, 기존 ChatGPT 로그인. macOS는 CLI가 만든 설치 식별 파일도 필요. 확인한 모델은 `gpt-6.2-sol` |
-| Anthropic 심사 | macOS는 공식 Claude Code 2.1.347, Linux는 아래 표의 버전, 기존 Claude.ai 직접 로그인. 확인한 모델은 `claude-sonnet-5-5` |
+| OpenAI 심사 | macOS는 공식 서명된 Codex CLI 0.177.4 또는 0.180.0, Linux는 아래 표의 버전, 기존 ChatGPT 로그인. macOS는 CLI가 만든 설치 식별 파일도 필요. 확인한 모델은 `gpt-6.2-sol` |
+| Anthropic 심사 | macOS는 공식 서명된 Claude Code 2.1.347 또는 2.1.358, Linux는 아래 표의 버전, 기존 Claude.ai 직접 로그인. 확인한 모델은 `claude-sonnet-5-5` |
 | 입력 | 공개 정수식 또는 단일 Python 함수. 부모와 같은 공급자에서 독립적으로 작성한 후보 2개 이상. 두 공급자가 섞인 제출, 자유형 산문, 여러 파일, 패치와 임의 코드는 이 명령에서 지원하지 않음 |
 
 여러 공급자의 후보를 모으는 일반 Arena의 역할 선택은 유지한다. 이 명령은 모든 작성자와 심사자의 공급자를 분리할 수 있는 경우만 받는다. 관리 정책이나 후크가 문맥을 추가할 수 있는 환경, 네이티브 자식, CI, 우회 접속, 지원하지 않는 서명·버전·로그인에서는 사용하지 않는다. 환경 변수나 보안 설정을 바꿔 거부를 피하지 않는다.
 
-### Linux에서 설치와 격리 확인
+### macOS와 Linux에서 로그인 없이 확인
 
-`.18` 체크아웃 루트에서 아래 두 명령을 실행한다. 설치한 경우에는 `judge`를 설치된 스크립트 경로로 지정한다. 저장소에서 전체 Linux 합성 회귀는 `bash codex/ci.sh arena-linux`로 실행한다. 두 점검 명령은 통신이 차단된 네임스페이스와 빈 임시 프로필에서 실제 CLI 버전과 비로그인 상태를 검사한다.
+저장소의 `.19` 루트에서 실행한다. 설치본을 검사할 때는 `judge`를 `$plugin_root/skills/arena/scripts/judge.py`로 지정한다. 두 명령은 PATH에서 선택된 실제 CLI의 출처·버전과 빈 임시 프로필의 비로그인 상태를 확인한다. 이때 네트워크를 차단하고 기존 로그인은 연결하지 않는다. 성공 시 정확한 버전과 `login: empty profile`, `network: isolated`가 나온다. `--send-to`나 `--model`과 함께 사용할 수 없다.
 
 ```sh
 judge="$PWD/codex/pstack/skills/arena/scripts/judge.py"
@@ -34,7 +34,21 @@ python3 -I -B "$judge" --check-client openai
 python3 -I -B "$judge" --check-client anthropic
 ```
 
-Linux .18은 아래 여섯 ELF의 플랫폼·크기·SHA-256·버전을 대조한다. macOS 핀은 위 표의 이전 버전을 유지한다. Claude Code 2.1.354와 2.1.358에서는 별도 승인한 정확한 모델 ID `claude-opus-5-6`을 지정할 수 있다. .16과 .17의 format 2 체크포인트는 .18에서 읽을 수 있다.
+### macOS 서명과 무인 회귀
+
+[허용 목록](../pstack/skills/arena/scripts/isolate.py)은 버전 문자열 전체와 Apple 서명 식별자·팀을 함께 대조한다. Codex는 `codex`와 `2DC432GLL2`, Claude Code는 `com.anthropic.claude-code`와 `Q6L2SF6YDW`를 요구한다. 앱 번들과 단일 실행 파일은 각각 PATH에서 실제 서명된 실행 파일이 선택되어야 한다. Claude Code 2.1.347은 `cc-plugin-privacy`만, 2.1.358은 여기에 `cc-plugin-flag-gate`와 `cc-plugin-flag`까지 허용한다. 각 항목의 `path`는 `builtin`, `source`는 정확히 `이름@builtin`이어야 한다. 도구와 MCP 목록은 모두 비어 있어야 한다.
+
+두 CLI를 PATH에 준비하고 저장소 루트에서 아래 명령을 실행한다. 다른 설치본이나 구버전은 해당 실행 파일이 든 디렉터리를 PATH 앞에 두고 같은 검사를 반복한다.
+
+```sh
+python3 -I -B codex/arena_macos_test.py -v
+```
+
+[회귀 스크립트](../arena_macos_test.py)는 사용자 홈과 Keychain 접근 권한 없이 임시 프로필을 만든다. 실제 서명 검사와 비로그인 확인 후 테스트 프로세스에서만 `127.0.0.1`의 임의 포트 하나로 연결을 허용한다. 실제 CLI가 보낸 익명 입력과 모델을 [로컬 서버](../fixtures/arena_http.py)가 확인하고 합성 점수를 반환한다. 가상 터미널에서 전송 승인, 판정 기록의 버전·모델·요청 해시, 최종 확인과 매핑을 검사한다. 잘못된 서명, 승인, 점수 형식 또는 확인값은 거부해야 한다. 이 검사는 실제 로그인·계정별 모델 권한·외부 심사 결과를 검증하지 않는다.
+
+### Ubuntu x86-64 바이너리와 무인 회귀
+
+저장소에서 `bash codex/ci.sh arena-linux`로 전체 Linux 합성 회귀를 실행한다. Linux는 아래 여섯 ELF의 플랫폼·크기·SHA-256·버전을 대조한다. Claude Code 2.1.354와 2.1.358에서는 별도 승인한 정확한 모델 ID `claude-opus-5-6`을 지정할 수 있다.
 
 | Ubuntu x86-64 클라이언트 | ELF SHA-256의 독립 출처 |
 |---|---|
@@ -84,7 +98,7 @@ python3 -I -B "$judge" --send-to openai --model gpt-6.2-sol
 
 1. 실제 입력 JSON을 한 줄로 넣는다. 터미널의 줄 길이 제한을 넘는다면 비공개 로컬 입력 파일을 사용한다. Linux에서는 파일 경로를 `frame`으로 지정하고 위 명령 뒤에 `< "$frame"`을 붙인다. 미리보기, 승인 입력, 봉인 결과와 마지막 확인은 같은 제어 터미널을 사용하고 매핑은 표준 출력으로 나온다. macOS에서는 줄바꿈으로 끝나는 JSON 한 줄을 담은 파일의 경로를 `frame`으로 지정하고 위 명령 앞에 `{ cat "$frame" && cat; } |`를 붙인다. 이때 마지막 확인 후에는 Ctrl+D로 입력을 닫는다. 매번 순서와 라벨이 바뀐다. 해당 실행이 표시한 `vendor`, `model`, `packet`의 **모든 내용**과 허용 비용을 확인한다. 노출 가능성이 있으면 여기서 중단한다.
 2. 전송을 승인하면 `{"approve":"표시된 approve_sha256 값"}`을 같은 프로세스에 한 줄로 넣는다. 공개 과제·루브릭·임의 라벨의 원문·채점 지시만 사용자 메시지로 보낸다. 새 세션에서 지정한 공급자와 모델의 결과를 확인한다. 실패 시 다른 모델로 재전송하지 않는다.
-3. 심사 프로세스 종료 후에만 `verdict`, 모델, 입력과 요청의 길이·해시, `sha256`을 받는다. 모든 라벨의 기준별 0·1 점수, 근거, 선택, 선택 이유가 있어야 한다. `sha256`은 키를 정렬하고 기본 ASCII 이스케이프와 공백 없는 구분자로 직렬화한 `verdict`의 SHA-256이다. 이 값을 포함해 결과를 먼저 보존한다.
+3. 심사 프로세스 종료 후에만 `verdict`, 공급자, 실제 CLI 버전, 모델, 입력과 요청의 길이·해시, `sha256`을 받는다. 모든 라벨의 기준별 0·1 점수, 근거, 선택, 선택 이유가 있어야 한다. `sha256`은 키를 정렬하고 기본 ASCII 이스케이프와 공백 없는 구분자로 직렬화한 `verdict`의 SHA-256이다. 이 값을 포함해 결과를 먼저 보존한다.
 4. `{"sha256":"방금 받은 sha256 값"}`을 같은 프로세스에 넣어 `indices`를 받는다. 값은 처음 넣은 `entries`의 0부터 시작하는 위치다. 대조표는 심사자에게 보내지 않는다. 승인·결과·확인값 오류 시 대조표가 나오지 않는다.
 
 ### 확인할 수 있는 범위

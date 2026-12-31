@@ -13,10 +13,10 @@ import mac_ci as mac
 import psutil
 import yaml
 
-WORKFLOW = Path(ci.WORKFLOW).read_text()
+WORKFLOW = Path(".github/workflows/pstack-codex.yml").read_text()
 CONFIG = yaml.load(WORKFLOW, Loader=yaml.BaseLoader)
 PUSH = CONFIG["on"]["push"]
-PATHS = ci.linux_paths(WORKFLOW)
+PATHS = Path(ci.LINUX_PATHS).read_text().splitlines()
 HOOK = Path("codex/pre-push").read_text()
 
 
@@ -24,13 +24,22 @@ class Routing(unittest.TestCase):
     def test_workflow(self):
         self.assertEqual(set(CONFIG["on"]), {"push", "workflow_dispatch"})
         self.assertEqual(PUSH["branches"], ["main"])
-        self.assertEqual(PUSH["paths"], PATHS)
+        self.assertEqual(set(PUSH), {"branches", "tags"})
         self.assertEqual(CONFIG["permissions"], {"contents": "read"})
-        job = CONFIG["jobs"]["regression"]
+        job = CONFIG["jobs"]["plan"]
         self.assertIn("github.repository == 'Bon99yun/pstack-codex'", job["if"])
         self.assertIn("!github.event.deleted", job["if"])
         self.assertIn("github.ref == 'refs/heads/main'", job["if"])
         self.assertIn("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/pstack-codex-v')", job["if"])
+        self.assertEqual(job["outputs"]["scope"], "${{ steps.route.outputs.scope }}")
+        checkout, route = job["steps"]
+        self.assertEqual(checkout["if"], "github.event_name == 'push' && github.ref_type == 'branch'")
+        self.assertEqual(checkout["with"], {"fetch-depth": "0", "persist-credentials": "false"})
+        self.assertEqual(route["env"]["BEFORE"], "${{ github.event.before }}")
+        self.assertEqual(route["id"], "route")
+        job = CONFIG["jobs"]["regression"]
+        self.assertEqual(job["needs"], "plan")
+        self.assertEqual(job["if"], "needs.plan.outputs.scope == 'full'")
         self.assertIn("git merge-base --is-ancestor HEAD refs/remotes/origin/main", WORKFLOW)
         self.assertEqual(job["runs-on"], "ubuntu-22.04")
         self.assertEqual(job["strategy"]["matrix"], {"suite": ["native", "unit", "tools"]})
@@ -44,7 +53,7 @@ class Routing(unittest.TestCase):
                      "pstack/skills/how/SKILL.md", "codex/pstack/CODEX.md", "codex/fixtures/skills.tsv",
                      "codex/pstack/schemas/result.json", "codex/pstack/scripts/update-inputs.json"]:
             self.assertEqual(ci.scope(["README.md", name], PATHS), "feature", name)
-        for name in [ci.WORKFLOW, "codex/ci.sh", "codex/local_ci.py", "codex/mac_ci.py", "codex/pre-push",
+        for name in [".github/workflows/pstack-codex.yml", ci.LINUX_PATHS, "codex/ci.sh", "codex/local_ci.py", "codex/mac_ci.py", "codex/pre-push",
                      "codex/requirements-ci.txt", ".agents/plugins/marketplace.json", "codex/verify.py",
                      "codex/test_native.py", "codex/fixtures/fake_codex.py", "codex/sources.json",
                      "codex/pstack/.codex-plugin/plugin.json", "codex/pstack/scripts/pstack_git.py",
@@ -72,8 +81,9 @@ class Local(unittest.TestCase):
         ci.git("init", "-q", "--template=", "-b", "main")
         Path("codex").mkdir()
         Path("codex/pre-push").write_text(HOOK)
-        Path(ci.WORKFLOW).parent.mkdir(parents=True)
-        Path(ci.WORKFLOW).write_text(WORKFLOW)
+        Path(ci.LINUX_PATHS).parent.mkdir(parents=True)
+        Path(ci.LINUX_PATHS).write_text("\n".join(PATHS) + "\n")
+        Path("codex/local_ci.py").write_bytes(Path(ci.__file__).read_bytes())
         Path("README.md").write_text("# Root\n")
         Path("codex/README.md").write_text("# Guide\n")
         Path("codex/old name.sh").touch()
@@ -95,6 +105,42 @@ class Local(unittest.TestCase):
         self.assertCountEqual(names, ["codex/old name.sh", "moved.md", "codex/delete.py", "line\nbreak"])
         self.assertEqual(ci.scope(names, PATHS), "full")
         self.assertIn("README.md", ci.changed(ci.ZERO, head))
+
+    def test_github_plan(self):
+        script = CONFIG["jobs"]["plan"]["steps"][-1]["run"]
+
+        def check(expected, base=self.base, event="push", ref_type="branch"):
+            with tempfile.TemporaryDirectory() as tmp:
+                output, summary = Path(tmp, "output"), Path(tmp, "summary")
+                env = dict(os.environ, BEFORE=base, GITHUB_SHA=ci.git("rev-parse", "HEAD"),
+                           GITHUB_EVENT_NAME=event, GITHUB_REF_TYPE=ref_type,
+                           GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(summary))
+                subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, check=True)
+                self.assertEqual(output.read_text(), f"scope={expected}\n")
+                decision = "run" if expected == "full" else "skip"
+                self.assertIn(f"({expected}): {decision}", summary.read_text())
+
+        Path("README.md").write_text("# Updated\n")
+        self.commit()
+        check("docs")
+        check("full", base=ci.ZERO)
+        check("full", base="f" * 40)
+        check("full", event="workflow_dispatch")
+        check("full", ref_type="tag")
+        Path("codex/guidance.py").touch()
+        self.commit()
+        check("feature")
+        Path("codex/delete.py").unlink()
+        self.commit()
+        Path("README.md").write_text("# Last commit only touches docs\n")
+        self.commit()
+        check("full")
+        check("docs", base=ci.git("rev-parse", "HEAD^"))
+        previous = ci.git("rev-parse", "HEAD")
+        with Path(ci.LINUX_PATHS).open("a") as rules:
+            rules.write("new-tool/**\n")
+        self.commit()
+        check("full", base=previous)
 
     def test_auto(self):
         Path("README.md").write_text("# Root\n[guide](codex/README.md)\n")

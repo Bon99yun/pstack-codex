@@ -6,7 +6,7 @@
 
 We kept the 60 pstack skills (including 24 principles), 22 playbooks and two agent briefs. [Cursor Team Kit’s `deslop`](#credits-and-license) brings the total to **61 skills** and adds a staged patch review before each authorized commit.
 
-The port uses Codex tools and permissions for subagents. An optional launcher adds Git worktrees and checkpoints. Version **0.15.51-codex.18** supports Codex 0.180.0 and Claude Code 2.1.358 on Ubuntu x86-64 for isolated `arena` reviews by a different provider. See [workflows and limits](#workflows-and-launcher).
+The port uses Codex tools and permissions for subagents. An optional launcher adds Git worktrees and checkpoints. Version **0.15.51-codex.19** adds signed macOS builds of Codex 0.180.0 and Claude Code 2.1.358 for isolated `arena` reviews. The earlier macOS pair and all six Ubuntu x86-64 builds remain supported. See [workflows and limits](#workflows-and-launcher).
 
 ## Install and verify
 
@@ -93,19 +93,19 @@ codex plugin marketplace remove pstack-codex
 
 Version `.13` restores the original workflows and includes the `.12` launcher updates. In `.14`, a direct child can message its parent without triggering a false nested delegation warning. The parent still needs separate evidence of result delivery.
 
-In `.16`, `arena` reports a missing blind verdict if isolation or the other provider cannot be verified. A fresh native child can still read the project or list its peers. The plugin does not initiate external model reviews. For approved public Python integer expressions or single functions, a user can separately preview the exact material and authorize one isolated macOS or Ubuntu x86-64 review. This can incur model charges. Check [the protocol, supported clients and limits (Korean)](codex/docs/arena.md) before sending anything. Never submit private code or infer complete anonymity from a score.
+`arena` reports a missing blind verdict if isolation or the other provider cannot be verified. A fresh native child can still read the project or list its peers. The plugin does not initiate external model reviews. For approved public Python integer expressions or single functions, a user can separately preview the exact material and authorize one isolated macOS or Ubuntu x86-64 review. This can incur model charges. Check [the protocol, supported clients and limits (Korean)](codex/docs/arena.md) before sending anything. Never submit private code or infer complete anonymity from a score.
 
 | Feature | What to check |
 |---|---|
 | Original workflows | All 60 pstack skills, 24 principles within them, 22 playbooks and both agent briefs come from the pinned Cursor source. Team Kit supplies `deslop`. See the [file comparison in Korean](codex/docs/pstack-fidelity.md). |
 | Native agents | `--trace-file` records parent and child IDs, roles, terminal state and result receipts. An empty wait proves nothing. Release requires a close event and a separate loaded-thread check. |
-| CLI updates | `doctor`, the launcher and local CI check the selected binary and its app-server schema. Missing required fields block affected features. Codex CLI 0.180.0 was tested on Linux and 0.177.4 on macOS. |
+| CLI updates | `doctor`, the launcher and local CI check the selected binary and its app-server schema. Missing required fields block affected features. The separate [arena client checks](codex/docs/arena.md) require an exact supported version and verify the macOS signature or Linux binary before use. |
 | Managed parallelism | Ready tasks run by priority within the approved plan, thread slots, CPU and memory limits. A missing load probe allows one new task at a time. |
 | Reservations | Set `budget.tokens` and each task’s `reserve_tokens`. The launcher reserves before dispatch and accounts for actual usage. Unknown charges block new starts. Running turns may exceed the budget. |
 | Code cleanup | Opt-in model tests check the choice of `deslop`, safe edits, retesting, local commit verification and requests that authorize no changes. |
 | Paired evaluation | Compare all 61 fixed tasks with and without the inline skill. Reports separate exact scores, limited secondary checks, elapsed time, tokens and missing evidence. |
 
-With a reviewed local `.18` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
+With a reviewed local `.19` checkout, run this isolated install from its root. Repeating `plugin add` updates a local marketplace installation after its source changes. Use a new session after an update.
 
 ```sh
 (

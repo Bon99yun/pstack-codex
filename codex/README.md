@@ -4,7 +4,7 @@
 
 **[Bon99yun/pstack-codex](https://github.com/Bon99yun/pstack-codex)**는 [Lauren Tan(poteto)의 pstack 0.15.51](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack/README.md)을 OpenAI Codex CLI용으로 이식한 비공식 플러그인입니다. 터미널에서 개발하는 사람이 낯선 코드의 흐름을 따라가거나 버그를 재현하고 수정 결과를 검증할 때, 매번 Cursor용 지침을 Codex에 맞게 다시 쓰는 수고를 덜려고 만들었습니다. Cursor나 OpenAI가 운영하는 프로젝트는 아닙니다.
 
-저장소 루트의 [원본 pstack](../pstack/)은 그대로 두고 [마켓플레이스](../.agents/plugins/marketplace.json)에는 [codex/pstack](pstack/)만 등록했습니다. **0.15.51-codex.18**은 Linux에서 Codex 0.180.0과 Claude Code 2.1.358를 추가로 지원합니다. 고정 모델 평가에서 재라우팅을 거부하고 실험 스키마에서도 완료된 자식의 응답을 복구합니다.
+저장소 루트의 [원본 pstack](../pstack/)은 그대로 두고 [마켓플레이스](../.agents/plugins/marketplace.json)에는 [codex/pstack](pstack/)만 등록했습니다. **0.15.51-codex.19**부터 `arena`는 macOS에서 공식 서명된 Codex 0.180.0과 Claude Code 2.1.358도 허용합니다. 기존 macOS용 Codex 0.177.4와 Claude Code 2.1.347, Ubuntu x86-64용 여섯 빌드도 계속 지원합니다.
 
 - [원본](https://github.com/cursor/plugins/tree/0a7e681e52d45436846fd182ca728e7d5b5f7435/pstack)의 스킬 60개(원칙 24개 포함), 플레이북 22개, 에이전트 두 역할의 지침을 유지했습니다. 호출명과 하위 에이전트 도구를 Codex에 맞췄고, 위임은 현재 세션의 권한과 승인 조건을 따릅니다. [파일별 대조 결과](docs/pstack-fidelity.md)와 [pstack MIT 라이선스](pstack/LICENSE)를 확인할 수 있습니다.
 - [Cursor Team Kit의 `deslop`](https://github.com/cursor/plugins/blob/0a7e681e52d45436846fd182ca728e7d5b5f7435/cursor-team-kit/skills/deslop/SKILL.md)을 [별도 MIT 고지](pstack/skills/deslop/LICENSE)와 함께 포함해 총 **61개**입니다. 커밋을 요청하면 스테이징한 변경을 검토하고 최종 상태에서 관련 검사를 다시 실행합니다.
@@ -32,7 +32,7 @@
 
 ## 설치
 
-Git과 `codex plugin`을 지원하는 CLI가 필요합니다. `CODEX_HOME`을 지정했다면 설치·진단·실행에 같은 절대 경로를 유지하세요. 아래 명령은 기본 브랜치 `main`에서 설치합니다. Ubuntu x86-64에서 외부 심사를 사용하려면 [지원하는 CLI 버전과 격리 요건](docs/arena.md)을 먼저 확인하세요.
+Git과 `codex plugin`을 지원하는 CLI가 필요합니다. `CODEX_HOME`을 지정했다면 설치·진단·실행에 같은 절대 경로를 유지하세요. 아래 명령은 기본 브랜치 `main`에서 설치합니다. macOS나 Ubuntu x86-64에서 외부 심사를 사용하려면 [지원하는 CLI 버전과 격리 요건](docs/arena.md)을 먼저 확인하세요.
 
 ```sh
 codex plugin marketplace add Bon99yun/pstack-codex
@@ -46,7 +46,7 @@ codex plugin list --marketplace pstack-codex
 plugin_root=$(codex plugin add pstack@pstack-codex --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["installedPath"])')
 ```
 
-로컬 복제본을 사용한다면 아래 방법만 실행하세요. 이미 `.18` 복제본이 있다면 그 루트에서 `marketplace add`부터 시작합니다.
+로컬 복제본을 사용한다면 아래 방법만 실행하세요. 이미 `.19` 복제본이 있다면 그 루트에서 `marketplace add`부터 시작합니다.
 
 ```sh
 git clone --single-branch https://github.com/Bon99yun/pstack-codex.git
@@ -308,7 +308,7 @@ macOS용 공식 Node 배포본은 npm을 실행하기 전에 `/System/Library/Op
 
 ### 체크포인트 복구
 
-`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`부터 `.17`까지의 형식 2는 `.18`에서 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 예약 정보가 없는 이전 시도는 실제 사용량과 최종 통보 여부로 확인합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
+`0.15.51-codex.4`부터 `.7`까지의 형식 1은 아래처럼 형식 2로 변환합니다. `.8`부터 `.18`까지의 형식 2는 `.19`에서 변환 없이 바로 사용할 수 있으며 원래 생성 버전을 유지합니다. 예약 정보가 없는 이전 시도는 실제 사용량과 최종 통보 여부로 확인합니다. 먼저 이전 실행과 자식이 모두 종료됐는지 확인하세요. 원래 프로젝트 루트, 사용자, 상태 저장 위치, 브랜치, 기준 커밋과 계획을 그대로 사용합니다.
 
 ```sh
 pstack_codex migrate "$plan"
@@ -453,19 +453,19 @@ uv run --no-project --script codex/test_sync.py -v
 
 ### 자동 검토와 CI
 
-저장소 루트에서 검토한 변경을 커밋한 뒤 [ci.sh](ci.sh)를 실행하세요. [로컬 실행기](local_ci.py)는 개인 포크의 실제 `pstack-codex` 끝과 현재 `HEAD`를 비교합니다. 여러 커밋을 한 번에 보낼 때도 삭제와 이동 전후의 경로를 포함해 가장 강한 검사를 선택합니다.
+저장소 루트에서 검토한 변경을 커밋한 뒤 [ci.sh](ci.sh)를 실행하세요. [로컬 실행기](local_ci.py)는 개인 포크의 실제 `main` 끝과 현재 `HEAD`를 비교합니다. 여러 커밋을 한 번에 보낼 때도 삭제와 이동 전후의 경로를 포함해 가장 강한 검사를 선택합니다.
 
 | 변경 | 로컬 Mac | [GitHub Actions](../.github/workflows/pstack-codex.yml) |
 |---|---|---|
-| 루트·codex·pstack README, 안내용 docs 문서만 | `docs` 공백, Markdown 제목·코드 블록과 저장소 내부 링크 경로 | 생략 |
-| 스킬 본문·역할·예제, 안내 생성, 작업 그래프·사용량 계산 등 | `feature` 문서 검사와 unit·native | 생략 |
+| 루트·codex·pstack README, 안내용 docs 문서만 | `docs` 공백, Markdown 제목·코드 블록과 저장소 내부 링크 경로 | `plan`에 `docs` 기록, 세 검사 생략 |
+| 스킬 본문·역할·예제, 안내 생성, 작업 그래프·사용량 계산 등 | `feature` 문서 검사와 unit·native | `plan`에 `feature` 기록, 세 검사 생략 |
 | 설치·갱신, 파일·Git·프로세스·샌드박스, 런타임·도구 스크립트, 관련 의존성 또는 CI | `full` 위 검사와 원본 비교·tools | Ubuntu에서 unit·native·tools |
 | 정식 배포 후보 | 직접 `full` 실행 | 버전 태그 push로 Ubuntu 전체 검사 |
 
 ```sh
 bash codex/ci.sh plan          # 실제 푸시 범위와 검사 단계만 확인
 bash codex/ci.sh auto          # 판정하고 검사, 푸시하지 않음
-bash codex/ci.sh push          # 판정·검사 후 통과한 SHA만 개인 포크 pstack-codex로 푸시
+bash codex/ci.sh push          # 판정·검사 후 통과한 SHA만 개인 포크 main으로 푸시
 bash codex/ci.sh full          # 변경 경로와 관계없이 Mac 전체 검사
 ```
 
@@ -479,11 +479,13 @@ Mac의 `auto`·`full`·`push`는 [병렬 실행기](mac_ci.py)로 CPU 유휴율�
 
 전체 검사 때 워크트리별 `git rev-parse --git-path pstack-ci-tools` 경로에 TLC JAR와 Lean 압축 파일만 보관합니다. 매번 임시 복사본의 SHA-256을 확인한 뒤 새로 풀고 모든 검사를 다시 실행합니다. 해시가 다르면 검사가 중단됩니다. 다시 받으려면 검사가 끝난 뒤 이 폴더를 다른 이름으로 옮기고 `bash codex/ci.sh full`을 실행하세요.
 
-**선택적 로컬 훅.** 이 Mac의 신뢰하는 `pstack-codex` 작업 트리에서만 `bash codex/ci.sh install-hook`을 실행하세요. 기존 훅이나 사용자 지정 훅 경로가 있으면 설치하지 말고 명시적인 `push` 명령을 사용하세요. [pre-push](pre-push)는 이 작업 트리·브랜치·개인 포크의 대상 브랜치와 아래 버전 태그에만 적용됩니다. 일반 `git push` 전에 `auto`가 기록한 원격 기준과 검사 SHA를 대조합니다. 태그는 로컬 HEAD와 같은 커밋의 `full` 통과 기록이 필요합니다. 훅 자체는 저장소 코드를 실행하지 않습니다. 다른 작업 트리에서는 직접 `push`를 실행하세요. 설치본이 그대로라면 `bash codex/ci.sh remove-hook`으로 제거합니다. 훅 변경 시 기존 버전에서 먼저 제거하고 검토 후 다시 설치하세요.
+**선택적 로컬 훅.** 이 Mac의 신뢰하는 `main` 작업 트리에서만 `bash codex/ci.sh install-hook`을 실행하세요. 기존 훅이나 사용자 지정 훅 경로가 있으면 설치하지 말고 명시적인 `push` 명령을 사용하세요. [pre-push](pre-push)는 이 작업 트리·브랜치·개인 포크의 대상 브랜치와 아래 버전 태그에만 적용됩니다. 일반 `git push` 전에 `auto`가 기록한 원격 기준과 검사 SHA를 대조합니다. 태그는 로컬 HEAD와 같은 커밋의 `full` 통과 기록이 필요합니다. 훅 자체는 저장소 코드를 실행하지 않습니다. 다른 작업 트리에서는 직접 `push`를 실행하세요. 설치본이 그대로라면 `bash codex/ci.sh remove-hook`으로 제거합니다. 훅 변경 시 기존 버전에서 먼저 제거하고 검토 후 다시 설치하세요.
 
 **배포 순서.** `bash codex/ci.sh full`을 통과한 커밋을 먼저 개인 포크의 `main`에 푸시하세요. 그 커밋에 `pstack-codex-v1.2.3` 또는 `pstack-codex-v0.15.51-codex.10` 형식으로 버전 태그 하나만 만들어 푸시하고, 해당 SHA의 Ubuntu 세 작업이 모두 통과한 뒤 배포하세요. 워크플로는 태그 커밋이 구현 브랜치 이력에 있는지 확인합니다. 검사 명령은 태그나 릴리스를 만들지 않습니다.
 
-Codex 워크플로는 `main` 브랜치와 위 버전 태그의 [push 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)에만 자동으로 실행됩니다. [경로 필터](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#git-diff-comparisons)는 태그에 적용되지 않습니다. 큰 diff는 GitHub의 비교 한도 때문에 자동 판정이 달라질 수 있습니다. OS 의존성이 생긴 파일은 워크플로의 `paths`와 [경로 테스트](test_ci.py)를 함께 갱신하세요. Ubuntu 검사를 직접 요청할 때는 `gh workflow run 453643715 --repo Bon99yun/pstack-codex --ref main`를 사용하고 해당 SHA의 실행을 확인하세요. 개인 Mac은 GitHub 러너로 등록하지 않습니다.
+Codex 워크플로는 `main` 브랜치와 위 버전 태그의 [push 이벤트](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)에만 자동으로 실행됩니다. `main`에서는 먼저 `plan`이 푸시 직전과 직후의 커밋을 비교하고 검사 범위를 실행 요약에 남깁니다. 경로에 따라 워크플로 전체가 사라지지 않도록 [경로 목록](ci/linux-paths.txt)을 로컬 Mac과 공유합니다. 경로를 바꿀 때는 [경로 테스트](test_ci.py)도 갱신하세요. 직전 커밋이 없거나 버전 태그를 푸시하거나 `main`에서 수동 실행하면 `full`로 판정합니다.
+
+자동 실행을 확인하려면 `gh run list --repo Bon99yun/pstack-codex --workflow 453643715 --event push --branch main --commit <SHA>`에서 해당 실행을 찾고 `plan` 요약과 세 검사의 실행 또는 생략 여부를 대조하세요. Ubuntu 검사를 직접 요청할 때는 `gh workflow run 453643715 --repo Bon99yun/pstack-codex --ref main`를 사용하고 해당 SHA의 실행을 확인하세요. 개인 Mac은 GitHub 러너로 등록하지 않습니다.
 
 Ubuntu의 unit 작업은 공식 원본과 미러를 조회하고 소스별 diff, 플러그인 diff, 고정본 후보와 보고서를 14일간 artifact로 남깁니다. 로컬에서 검토 파일을 보관하려면 별도로 `python3 codex/sync.py --output "$review/source"`를 실행하세요. 원본 변화는 자동 커밋·병합·게시하지 않습니다.
 
@@ -587,8 +589,9 @@ uv run --no-project --script codex/test_native.py --source Bon99yun/pstack-codex
 - `test_close_agent.py`는 종료 조건, 소유권·실행 중 거부, 이벤트 누락과 도구 등록을 검사합니다. `test_workflow.py`는 가짜 CLI와 실제 Git으로 충돌, 중단, 강제 종료, 권한, 재개, 재시도 및 불량 응답을 재현합니다.
 - `verify.py`는 설치 파일과 app-server의 `plugin/list`·`skills/list`, 암시 선택 목록 두 항목, 명시 호출, 스크립트 및 제거를 확인합니다. `test_native.py`는 모의 응답으로 `swarm`의 동시 처리, `arena`의 공유 문맥 노출 대조와 설치본 입력·승인·점수 고정, 위임 비활성화, 역할 등록·사용·해제, 병렬 실행과 복구, 링크 경로 거부, 실제 CLI 패치 도구의 한글 파일 쓰기·반영·정리를 확인합니다.
 - [원문 회귀 검사](test_fidelity.py)는 고정 커밋에서 직접 읽은 61개 스킬, 22개 플레이북, 11개 Markdown 참조·워커의 단계와 문구를 대조합니다. 변환 목록 이외의 변경과 호출 정책 이탈을 검출하고 두 번 재생성한 결과를 배포물과 비교합니다.
-- [스킬별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 61개 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 같은 요청에서 호출명을 빼면 주입되지 않는지, 일반 요청·없는 이름·합성 오류가 올바르게 처리되는지 검사합니다. `--upgrade`는 같은 임시 마켓플레이스에서 .7, .10, .11, .12, .13, .14의 활성 스킬 이름과 역할 파일을 확인한 뒤 .14에서 새 버전으로 갱신합니다.
+- [스킬별 검증 사례](fixtures/skills.tsv)는 요청별 동작 기준 두 가지와 위임·권한·미지원 도구 제약을 검사합니다. 기준 삭제와 금지 지시 삽입도 실패해야 합니다. 실제 CLI로 61개 각각의 명시 호출이 정확히 하나의 설치 본문을 주입하는지, 같은 요청에서 호출명을 빼면 주입되지 않는지, 일반 요청·없는 이름·합성 오류가 올바르게 처리되는지 검사합니다. `--upgrade`는 같은 임시 마켓플레이스에서 .7, .10, .11, .12, .13, .14, .15, .16, .18의 활성 스킬 이름과 역할 파일을 확인한 뒤 .18에서 새 버전으로 갱신합니다.
 - [test_deslop.py](test_deslop.py)는 임시 Git 저장소에서 정리 전 결과 재사용, 부분 스테이징, 다른 파일 혼입, 검증 실패와 동시 변경을 검사합니다. [test_native.py](test_native.py)는 로컬 응답으로 단독 호출과 `poteto-mode`의 설치본 링크 읽기, 합성 코드 수정, 재검증, 테스트 커밋 대조를 재현합니다. 읽기 전용·푸시 전용 요청의 쓰기 차단은 CLI 샌드박스에서 확인합니다. 어떤 코드가 불필요한지 모델이 스스로 판단했거나 실제로 푸시했다는 검사는 아닙니다.
+- [Arena 격리 검사](docs/arena.md)는 macOS에서 `python3 -I -B codex/arena_macos_test.py -v`, Ubuntu x86-64에서 `bash codex/ci.sh arena-linux`로 실행합니다. 서명 또는 해시를 확인한 실제 CLI에 로컬 합성 응답을 돌려줍니다.
 - 두 통합 테스트는 별도 임시 HOME·CODEX_HOME과 테스트용 설정을 만들고, 실제 CLI의 모델 요청에는 로컬 서버가 합성 응답을 보냅니다. 사용자 설정·인증 파일 경로를 받거나 복사하지 않습니다. 실모델의 응답 품질이나 계정별 모델 권한은 검증하지 않습니다.
 
 원본 도구 테스트는 네트워크와 Bun, Node, npm을 사용할 수 있을 때 `bash codex/test-tools.sh`로 실행합니다. 외부 테스트 의존성을 임시 디렉터리에 설치합니다. 실제 TLC와 Lean 검사는 각각 `TLA2TOOLS`와 `LEAN_SYSROOT`가 없으면 건너뜁니다.

@@ -1,4 +1,4 @@
-"""Inside the test's network namespace, serve one synthetic response to the real CLI."""
+"""Serve a single synthetic response to an isolated native CLI on loopback."""
 import http.server
 import json
 import os
@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -37,15 +38,8 @@ def events(vendor, model, answer):
                                                          "usage": {"output_tokens": 5}}, {"type": "message_stop"}]
 
 
-def run(vendor, model, cmd):
-    # Both the server and the child are in bwrap's fresh network namespace.
-    assert [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]] == ["lo"]
-    assert Path("/proc/net/route").read_text().splitlines()[1:] == []
-    try:
-        with socket.socket(socket.AF_UNIX):
-            raise AssertionError("Unix socket permitted by filter")
-    except PermissionError:
-        pass
+@contextmanager
+def serve(vendor, model, *, invalid=False):
     assert model in ({"gpt-6.2-sol"} if vendor == "openai" else {"claude-sonnet-5-5", "claude-opus-5-6"})
     seen = []
 
@@ -78,14 +72,31 @@ def run(vendor, model, cmd):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Connection", "close")
             self.end_headers()
-            for msg in events(vendor, model, answer):
+            for msg in events(vendor, model, "{}" if invalid else answer):
                 header = "event: " + msg["type"] + "\n" if vendor == "anthropic" else ""
                 self.wfile.write((header + "data: " + json.dumps(msg) + "\n\n").encode())
 
     with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        url = "http://127.0.0.1:" + str(server.server_port)
+        try:
+            yield server.server_port, seen
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+def run(vendor, model, cmd):
+    # Both the server and the child are in bwrap's fresh network namespace.
+    assert [line.split(":")[0].strip() for line in Path("/proc/net/dev").read_text().splitlines()[2:]] == ["lo"]
+    assert Path("/proc/net/route").read_text().splitlines()[1:] == []
+    try:
+        with socket.socket(socket.AF_UNIX):
+            raise AssertionError("Unix socket permitted by filter")
+    except PermissionError:
+        pass
+    with serve(vendor, model) as (port, seen):
+        url = "http://127.0.0.1:" + str(port)
         env = dict(os.environ, HOME="/tmp/fixture", CODEX_HOME="/tmp/fixture/.codex")
         Path(env["CODEX_HOME"]).mkdir(parents=True)
         if vendor == "openai":
@@ -93,11 +104,8 @@ def run(vendor, model, cmd):
             cmd[2:2] = ["-c", "openai_base_url=" + json.dumps(url + "/v1")]
         else:
             env.update(ANTHROPIC_API_KEY="fixture", ANTHROPIC_BASE_URL=url)
-        try:
-            subprocess.run(cmd, env=env, check=True, timeout=55)
-            assert len(seen) == 1
-        finally:
-            server.shutdown()
+        subprocess.run(cmd, env=env, check=True, timeout=55)
+        assert len(seen) == 1
 
 
 if __name__ == "__main__":

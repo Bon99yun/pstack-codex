@@ -220,25 +220,72 @@ class Fidelity(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "installation_id").write_text("a" * 36)
-            for vendor, (name, identifier, team, version) in isolate.CLIENTS.items():
+            expected = {"openai": ("codex-cli 0.177.4", "codex-cli 0.180.0"),
+                        "anthropic": ("2.1.347 (Claude Code)", "2.1.358 (Claude Code)")}
+            for vendor, (name, identifier, team, versions) in isolate.CLIENTS.items():
+                self.assertEqual(versions, expected[vendor])
                 binary = root / name
                 binary.touch()
                 login = (b"Logged in using ChatGPT" if vendor == "openai" else
                          b'{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}')
+                wrong = (b"Logged in using ChatGPT via proxy" if vendor == "openai" else
+                         login.replace(b"firstParty", b"thirdParty"))
                 with patch.object(sys, "platform", "darwin"), patch.object(isolate, "clean_terminal"), \
                      patch.dict(isolate.os.environ, {"CODEX_HOME": tmp, "USER": "fixture", "LOGNAME": "fixture"}), \
                      patch.object(isolate.shutil, "which", return_value=str(binary)), \
-                     patch.object(isolate, "probe") as probe, \
-                     patch.object(isolate, "checked", side_effect=[b"", version.encode(), login]) as checked:
-                    with isolate.client(vendor) as (cmd, _, _):
-                        self.assertEqual(cmd[0], "/usr/bin/sandbox-exec")
-                        self.assertIn(str(binary), cmd)
-                    signature = checked.call_args_list[0].args[0]
-                    self.assertEqual(signature[:2], ["/usr/bin/codesign", "--verify"])
-                    self.assertIn(identifier, signature[2])
-                    self.assertIn(team, signature[2])
-                    probe.assert_called_once()
-                    self.assertEqual(checked.call_args_list[1].args[0][-1], "--version")
+                     patch.object(isolate, "probe") as probe, patch.object(isolate, "checked") as checked:
+                    for version in versions:
+                        checked.side_effect = [b"", (version + "\n").encode(), login]
+                        with isolate.client(vendor) as (cmd, _, actual):
+                            self.assertEqual(actual, version)
+                            self.assertEqual(cmd[0], "/usr/bin/sandbox-exec")
+                            self.assertIn(str(binary), cmd)
+                            if vendor == "anthropic":
+                                self.assertEqual(cmd[-len(isolate.CLAUDE_FLAGS):], isolate.CLAUDE_FLAGS)
+                        signature = checked.call_args_list[-3].args[0]
+                        self.assertEqual(signature[:2], ["/usr/bin/codesign", "--verify"])
+                        self.assertIn(identifier, signature[2])
+                        self.assertIn(team, signature[2])
+                        self.assertEqual(checked.call_args_list[-2].args[0][-2:], [str(binary), "--version"])
+                        probe.assert_called_once()
+                        probe.reset_mock()
+                    for unsupported in ("codex-cli 0.179.0", "2.1.354 (Claude Code)", version + "-dev",
+                                        version + "\nextra", "999.0.0"):
+                        checked.side_effect = [b"", unsupported.encode()]
+                        with self.assertRaises(ValueError), isolate.client(vendor):
+                            self.fail("unverified release")
+                    checked.side_effect = [b"", version.encode(), wrong]
+                    with self.assertRaises(ValueError), isolate.client(vendor):
+                        self.fail("unverified provider")
+                    checked.side_effect = [OSError("signature")]
+                    with self.assertRaises(OSError), isolate.client(vendor):
+                        self.fail("unsigned client")
+                    checked.side_effect = [b"", version.encode()]
+                    with patch.object(isolate, "check_empty") as empty, isolate.mac_client(vendor, offline=True) as verified:
+                        cmd, options, actual = verified
+                        self.assertEqual(actual, version)
+                        empty.assert_called_once_with(vendor, cmd, options)
+                        self.assertIn(isolate.POLICY + isolate.OFFLINE, cmd)
+                        self.assertNotIn(str(root), options["env"].values())
+                        self.assertEqual(options["env"]["HOME"], options["env"]["TMPDIR"])
+                        self.assertFalse(list(Path(options["env"]["CODEX_HOME"]).iterdir()))
+                    self.assertFalse(Path(options["env"]["HOME"]).exists())
+
+    def test_arena_offline_rejects_login_and_status_errors(self):
+        with patch.object(sys, "path", sys.path.copy()):
+            sys.path.insert(0, str(port.DEST / "skills/arena/scripts"))
+            import isolate
+
+        for vendor in isolate.CLIENTS:
+            empty = SimpleNamespace(returncode=1, stderr=b"Not logged in\n",
+                                    stdout=b'{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}')
+            with patch.object(isolate.subprocess, "run", return_value=empty):
+                isolate.check_empty(vendor, [], {})
+                for field, value in (("returncode", 0), ("returncode", 2),
+                                     ("stderr", b"Logged in using ChatGPT") if vendor == "openai" else
+                                     ("stdout", empty.stdout.replace(b"firstParty", b"thirdParty"))):
+                    with patch.object(empty, field, value), self.assertRaises(ValueError):
+                        isolate.check_empty(vendor, [], {})
 
     def test_arena_client_rejects_misrouting_actions_and_shared_access(self):
         with patch.object(sys, "path", sys.path.copy()):
@@ -283,28 +330,41 @@ class Fidelity(unittest.TestCase):
         result = {"type": "result", "session_id": "s", "subtype": "success", "is_error": False, "num_turns": 1,
                   "modelUsage": {model: {}}, "result": "checked"}
 
-        def run(start, end, version=None):
+        def run(start, end, version="2.1.358 (Claude Code)"):
             with patch.object(judge, "session", return_value=nullcontext(stream([start, *middle, end]))):
                 return judge.anthropic([], {"cwd": port.DEST}, "public", model, version)[0]
 
         self.assertEqual(run(init, result), "checked")
-        with patch.object(sys, "platform", "linux"):
-            flag = {"name": "cc-plugin-flag", "path": "builtin", "source": "cc-plugin-flag@builtin"}
-            for version in ("2.1.354 (Claude Code)", "2.1.358 (Claude Code)"):
-                self.assertEqual(run(dict(init, plugins=[flag]), result, version), "checked")
-                for wrong in (dict(flag, source="external"), dict(flag, path="/other"), dict(flag, name="other")):
+        privacy, gate, flag = [{"name": name, "path": "builtin", "source": name + "@builtin"}
+                               for name in ("cc-plugin-privacy", "cc-plugin-flag-gate", "cc-plugin-flag")]
+        for platform in ("linux", "darwin"):
+            with patch.object(sys, "platform", platform):
+                for version in ("2.1.347 (Claude Code)", "2.1.354 (Claude Code)", "2.1.358 (Claude Code)"):
+                    if version == "2.1.354 (Claude Code)" and platform == "darwin":
+                        with self.assertRaises(ValueError):
+                            run(init, result, version)
+                        continue
+                    plugins = [privacy] if version == "2.1.347 (Claude Code)" else [privacy, gate, flag]
+                    self.assertEqual(run(dict(init, plugins=plugins), result, version), "checked")
+                    for plugin in plugins:
+                        for wrong in (dict(plugin, source="external"), dict(plugin, path="/other"),
+                                      dict(plugin, name="other"), {"name": plugin["name"]}):
+                            with self.assertRaises(ValueError):
+                                run(dict(init, plugins=[wrong]), result, version)
                     with self.assertRaises(ValueError):
-                        run(dict(init, plugins=[wrong]), result, version)
-            with self.assertRaises(ValueError):
-                run(dict(init, plugins=[flag]), result, "2.1.347 (Claude Code)")
+                        run(dict(init, plugins=[privacy, privacy]), result, version)
+                with self.assertRaises(ValueError):
+                    run(dict(init, plugins=[flag]), result, "2.1.347 (Claude Code)")
+                with self.assertRaises(ValueError):
+                    run(init, result, "2.1.359 (Claude Code)")
         with patch.object(judge, "session", return_value=nullcontext(stream([init, *middle]))), self.assertRaises(ValueError):
-            judge.anthropic([], {"cwd": port.DEST}, "public", model)
+            judge.anthropic([], {"cwd": port.DEST}, "public", model, "2.1.358 (Claude Code)")
         with patch.dict(middle[1]["message"], content=[{"type": "tool_use"}]), self.assertRaises(ValueError):
             run(init, result)
-        for change in ({"model": "other"}, {"tools": ["Read"]}, {"mcp_servers": ["context"]}, {"plugins": [{"name": "other"}]}, {"cwd": "/"}):
+        for change in ({"model": "other"}, {"permissionMode": "default"}, {"tools": ["Read"]}, {"mcp_servers": ["context"]}, {"plugins": [{"name": "other"}]}, {"cwd": "/"}):
             with self.assertRaises(ValueError):
                 run({**init, **change}, result)
-        for change in ({"session_id": "other"}, {"modelUsage": {"other": {}}}, {"num_turns": 2}):
+        for change in ({"is_error": True}, {"session_id": "other"}, {"modelUsage": {"other": {}}}, {"num_turns": 2}):
             with self.assertRaises(ValueError):
                 run(init, {**result, **change})
 

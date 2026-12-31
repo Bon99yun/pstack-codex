@@ -68,7 +68,7 @@ def send(proc, data):
 def event(proc):
     line = proc.stdout.readline(2**20)
     require(line.endswith(b"\n"))
-    msg = json.loads(line)
+    msg = json.loads(line, object_pairs_hook=ballot.unique)
     require(type(msg) is dict)
     return msg
 
@@ -91,7 +91,7 @@ def codex_turn(proc, thread, prompt, model):
         message = event(proc)
         method = message.get("method")
         if "id" in message:
-            require(not method and message["id"] == 2 and "result" in message)
+            require(not method and message["id"] == 2 and "result" in message and "error" not in message)
             continue
         params = message["params"]
         require(method not in ("error", "model/rerouted") and params.get("threadId", thread) == thread)
@@ -158,10 +158,19 @@ def openai(cmd, options, prompt, model):
         return codex_turn(proc, start["thread"]["id"], prompt, model)
 
 
-def anthropic(cmd, options, prompt, model, version=None):
-    bundled = set()
-    if sys.platform == "linux" and version in ("2.1.354 (Claude Code)", "2.1.358 (Claude Code)"):
-        bundled.update(("cc-plugin-privacy", "cc-plugin-flag-gate", "cc-plugin-flag"))
+def check_plugins(plugins, bundled):
+    require(type(plugins) is list)
+    remaining = set(bundled)
+    for plugin in plugins:
+        name = plugin["name"]
+        require(name in remaining and plugin == {"name": name, "path": "builtin", "source": name + "@builtin"})
+        remaining.remove(name)
+
+
+def anthropic(cmd, options, prompt, model, version):
+    releases = isolate.CLAUDE_PLUGINS[sys.platform]
+    require(version in releases)
+    bundled = releases[version]
     settings = {"enabledPlugins": {f"cc-plugin-{name}@builtin": False for name in ("agents-md", "plugin-authoring", "verbs")}}
     cmd.extend(["--tools", "", "--permission-mode", "dontAsk", "--permission-prompts", "none",
                 "--no-session-persistence", "--system-prompt", SYSTEM, "--model", model, "--effort", "low",
@@ -177,11 +186,9 @@ def anthropic(cmd, options, prompt, model, version=None):
             if kind == "system":
                 require("hook" not in msg["subtype"])
                 if msg["subtype"] == "init":
+                    check_plugins(msg["plugins"], bundled)
                     require(not session_id and msg.get("model", model) == model
                             and msg["tools"] == [] and msg["mcp_servers"] == []
-                            and all((not bundled and p["name"] == "cc-plugin-privacy") or
-                                    (p["name"] in bundled and p.get("path") == "builtin"
-                                     and p.get("source") == p["name"] + "@builtin") for p in msg["plugins"])
                             and msg["permissionMode"] == "dontAsk" and Path(msg["cwd"]).resolve() == options["cwd"])
                     session_id = msg["session_id"]
             elif kind == "user":
@@ -191,7 +198,7 @@ def anthropic(cmd, options, prompt, model, version=None):
                     content = content[0]["text"]
                 inputs.append(content)
             elif kind == "assistant":
-                require(session_id and msg["session_id"] == session_id)
+                require(session_id and msg["session_id"] == session_id and not msg.get("is_error"))
                 models.add(msg["message"]["model"])
                 require(all(c["type"] in ("text", "thinking", "redacted_thinking") for c in msg["message"]["content"]))
             elif kind == "result":
@@ -222,7 +229,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--send-to", choices=isolate.CLIENTS)
     parser.add_argument("--model")
-    parser.add_argument("--check-client", choices=isolate.CLIENTS, help="Linux offline check with an empty profile")
+    parser.add_argument("--check-client", choices=isolate.CLIENTS, help="Offline check with an empty profile")
     args = parser.parse_args()
     if args.check_client:
         require(args.send_to is None and args.model is None)
@@ -257,7 +264,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, TypeError, KeyError, SyntaxError, RecursionError, OverflowError, OSError, subprocess.SubprocessError):
+    except (ValueError, TypeError, LookupError, AttributeError, SyntaxError, RecursionError, OverflowError,
+            OSError, subprocess.SubprocessError):
         print("Review stopped. Check the ballot, approval, signed client, isolation and returned scores. No map released.",
               file=sys.stderr)
         sys.exit(2)
