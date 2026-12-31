@@ -487,7 +487,9 @@ Codex 워크플로는 `main` 브랜치와 위 버전 태그의 [push 이벤트](
 
 자동 실행을 확인하려면 `gh run list --repo Bon99yun/pstack-codex --workflow 453643715 --event push --branch main --commit <SHA>`에서 해당 실행을 찾고 `plan` 요약과 세 검사의 실행 또는 생략 여부를 대조하세요. Ubuntu 검사를 직접 요청할 때는 `gh workflow run 453643715 --repo Bon99yun/pstack-codex --ref main`를 사용하고 해당 SHA의 실행을 확인하세요. 개인 Mac은 GitHub 러너로 등록하지 않습니다.
 
-Ubuntu의 unit 작업은 공식 원본과 미러를 조회하고 소스별 diff, 플러그인 diff, 고정본 후보와 보고서를 14일간 artifact로 남깁니다. 로컬에서 검토 파일을 보관하려면 별도로 `python3 codex/sync.py --output "$review/source"`를 실행하세요. 원본 변화는 자동 커밋·병합·게시하지 않습니다.
+`main` 푸시에서 `full`로 판정되면 Ubuntu unit 작업의 [검토 스크립트](ci_review.py)는 공식 `cursor/plugins`의 `main`에서 `pstack/`만 원격으로 확인합니다. 공식 main 커밋이 바뀌어도 `pstack/` 트리가 같으면 보고서에 `tree_changed: false`로 표시합니다. Team Kit와 미러의 두 브랜치는 로컬 고정본을 유지하므로 이때 빈 미러 diff는 원격 미러 상태를 나타내지 않습니다.
+
+수동 실행과 버전 태그 푸시는 기존처럼 Team Kit를 포함한 공식 원본과 미러를 함께 검토합니다. 두 방식 모두 충돌이나 수집 오류가 있으면 unit 작업이 실패합니다. 가능한 검토 결과(보고서, 소스별 diff, 플러그인 diff, 고정본 후보)는 14일간 artifact로 남기고 필수 검사를 계속합니다. 로컬에서 전체 소스를 검토하려면 `python3 codex/sync.py --output "$review/source"`를 실행하세요. 원본 변화는 자동 커밋·병합·게시하지 않습니다.
 
 | 상태 | 종료 코드 | 확인할 사항 |
 |---|---|---|

@@ -1,4 +1,5 @@
 """Exercise the real workflow filters, Git ranges and local push gate without a remote."""
+import json
 import os
 import re
 import subprocess
@@ -8,9 +9,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import ci_review
 import local_ci as ci
 import mac_ci as mac
 import psutil
+import sources
+import sync
 import yaml
 
 WORKFLOW = Path(".github/workflows/pstack-codex.yml").read_text()
@@ -54,7 +58,7 @@ class Routing(unittest.TestCase):
                      "codex/pstack/schemas/result.json", "codex/pstack/scripts/update-inputs.json"]:
             self.assertEqual(ci.scope(["README.md", name], PATHS), "feature", name)
         for name in [".github/workflows/pstack-codex.yml", ci.LINUX_PATHS, "codex/ci.sh", "codex/local_ci.py", "codex/mac_ci.py", "codex/pre-push",
-                     "codex/requirements-ci.txt", ".agents/plugins/marketplace.json", "codex/verify.py",
+                     "codex/ci_review.py", "codex/requirements-ci.txt", ".agents/plugins/marketplace.json", "codex/verify.py",
                      "codex/test_native.py", "codex/fixtures/fake_codex.py", "codex/sources.json",
                      "codex/pstack/.codex-plugin/plugin.json", "codex/pstack/scripts/pstack_git.py",
                      "codex/pstack/scripts/pstack_runners.py", "codex/pstack/scripts/pstack_jobs.py",
@@ -70,6 +74,114 @@ class Routing(unittest.TestCase):
                     "pstack-codex-v", "pstack-codex-v1x2x3", "pstack-codex-v1.2.3-scratch"]:
             matches = any(re.fullmatch(p.replace(".", r"\."), tag) for p in PUSH["tags"])
             self.assertEqual(matches, tag in {"pstack-codex-v1.2.3", "pstack-codex-v0.15.51-codex.10"})
+
+
+class SourceReview(unittest.TestCase):
+    def test_workflow_route_and_failure(self):
+        job = CONFIG["jobs"]["regression"]
+        review, artifact, required = job["steps"][-3:]
+        self.assertEqual(review["if"], "matrix.suite == 'unit'")
+        self.assertNotIn("continue-on-error", review)
+        self.assertNotIn("continue-on-error", job)
+        self.assertEqual(artifact["if"], "always() && steps.source.outcome == 'success' && matrix.suite == 'unit'")
+        self.assertEqual(artifact["with"]["retention-days"], "14")
+        self.assertEqual(artifact["with"]["path"].splitlines(),
+                         ["${{ runner.temp }}/review/*.json", "${{ runner.temp }}/review/*.diff"])
+        self.assertEqual(required["if"], "${{ !cancelled() && steps.source.outcome == 'success' }}")
+        self.assertEqual(required["run"], 'bash codex/ci.sh "${{ matrix.suite }}"')
+        with tempfile.TemporaryDirectory() as tmp:
+            python = Path(tmp, "python")
+            python.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 2\n')
+            python.chmod(0o700)
+            full = ["codex/pstack/scripts/pstack_codex.py", "update", "--checkout", "."]
+            for event, ref, expected in [
+                ("push", "refs/heads/main", ["codex/ci_review.py"]),
+                ("push", "refs/tags/pstack-codex-v0.15.51-codex.19", full),
+                ("workflow_dispatch", "refs/heads/main", full),
+            ]:
+                env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_REF=ref, RUNNER_TEMP=tmp,
+                           PATH=tmp + os.pathsep + os.environ["PATH"])
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", review["run"]],
+                                        env=env, capture_output=True, text=True, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout.splitlines(), ["-B", *expected, "--output", tmp + "/review"])
+
+    def test_official_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            repo = root / "source"
+            repo.mkdir()
+            git = sync.git
+            git(repo, "init", "-q", "--template=", "-b", "main")
+            git(repo, "config", "uploadpack.allowFilter", "true")
+            git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
+            old = json.loads(sources.LOCK.read_text())
+            official = sources.restore(sources.vendor(), old["official"])
+            for name, (text, executable) in official.items():
+                if name in sources.KIT:
+                    continue
+                path = repo / "pstack" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                path.chmod(0o755 if executable else 0o644)
+            (repo / "cursor-team-kit").mkdir()
+            (repo / "cursor-team-kit/LICENSE").write_text("must not be fetched")
+            calls = []
+
+            def local_git(directory, *args, data=b""):
+                if args[0] == "fetch":
+                    self.assertIn("https://github.com/cursor/plugins.git", args)
+                    if data:
+                        self.assertIn("--stdin", args)
+                        self.assertEqual(set(data.splitlines()), allowed)
+                    else:
+                        self.assertIn("--filter=blob:none", args)
+                        self.assertEqual(args[-1], "refs/heads/main")
+                    calls.append(bool(data))
+                    args = tuple(repo.as_uri() if a == sync.CURSOR else a for a in args)
+                return git(directory, "-c", "protocol.allow=never", "-c", "protocol.file.allow=always",
+                           *args, data=data)
+
+            def commit():
+                git(repo, "add", "--force", ".")
+                git(repo, "-c", "user.name=fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "test")
+                return {line.split()[2] for line in git(repo, "ls-tree", "-r", "HEAD:pstack").splitlines()}
+
+            allowed = commit()
+            pinned = dict(old["official"], tree=git(repo, "rev-parse", "HEAD:pstack").decode().strip())
+            with patch.object(sync, "git", side_effect=local_git), patch("builtins.print"):
+                same = ci_review.official(sources.vendor(), pinned)
+                self.assertEqual(same, dict(pinned, revision=git(repo, "rev-parse", "HEAD").decode().strip()))
+                self.assertEqual(calls, [False])
+                for name, code in [("skills/bro/SKILL.md", 0), ("skills/poteto-mode/scripts/worktree-audit.sh", 1)]:
+                    with (repo / "pstack" / name).open("a") as f:
+                        f.write("\n# Fixture edit\n")
+                    allowed = commit()
+                    calls.clear()
+                    out = root / str(code)
+                    self.assertEqual(ci_review.review(out), code)
+                    self.assertEqual(calls, [False, True])
+                    report = json.loads((out / "report.json").read_text())
+                    self.assertEqual(report["remote_scope"], "cursor/plugins main:pstack")
+                    self.assertTrue(report["sources"]["official"]["tree_changed"])
+                    self.assertEqual(report["status"], "conflict" if code else "changed")
+                    if code:
+                        self.assertIn(name, str(report["conflicts"]))
+                    self.assertIn(name, (out / "official.diff").read_text())
+                    self.assertTrue((out / "plugin.diff").is_file())
+                    lock = json.loads((out / "sources.json").read_text())
+                    current = sources.restore(sources.vendor(), lock["official"])
+                    for key in sources.KIT:
+                        self.assertEqual(current[key], official[key])
+                    for key in ("upstream", "mirror"):
+                        self.assertEqual(lock[key], old[key])
+                        self.assertEqual((out / (key + ".diff")).read_bytes(), b"")
+            failed = root / "failed"
+            with patch.object(sync, "git", side_effect=subprocess.TimeoutExpired("private", 1)), patch("builtins.print"):
+                self.assertEqual(ci_review.review(failed), 2)
+            report = json.loads((failed / "report.json").read_text())
+            self.assertEqual((report["status"], report["reason"]), ("failed", "TimeoutExpired"))
+            self.assertNotIn("private", str(report))
 
 
 class Local(unittest.TestCase):

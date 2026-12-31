@@ -98,13 +98,18 @@ jobs:
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
           echo "$(dirname "${bins[0]}")" >> "$GITHUB_PATH"
           echo "$HOME/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
-      - name: Review official and mirror heads
+      - name: Review pstack sources
         if: matrix.suite == 'unit'
         shell: bash
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            review=(codex/ci_review.py)
+          else
+            review=(codex/pstack/scripts/pstack_codex.py update --checkout .)
+          fi
           mkdir -p "$RUNNER_TEMP/source-home/codex"
           env -i PATH="$PATH" HOME="$RUNNER_TEMP/source-home" CODEX_HOME="$RUNNER_TEMP/source-home/codex" \
-            CI=true python -B codex/pstack/scripts/pstack_codex.py update --checkout . --output "$RUNNER_TEMP/review"
+            CI=true python -B "${review[@]}" --output "$RUNNER_TEMP/review"
       - name: Preserve diffs even on a conflict or fetch error
         if: always() && steps.source.outcome == 'success' && matrix.suite == 'unit'
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
