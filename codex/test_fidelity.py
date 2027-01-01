@@ -34,6 +34,10 @@ def structure(text):
     return re.findall(r"(?m)^(?:#+ .+|\d+\. |\*\*Reply:\*\*)", prose)
 
 
+# ASCII boundaries also catch a version followed directly by a Korean particle.
+CLI_VERSION = re.compile(r"\b0\.\d{3}\.\d+\b", re.ASCII)
+
+
 class Fidelity(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -74,6 +78,13 @@ class Fidelity(unittest.TestCase):
             self.assertTrue(local_ci.site_versions(stale), stale)
         for valid in ('<path opacity=".85"/>', "<style>a { opacity: .75 }</style>", "Python 3.9", "about .5 seconds"):
             self.assertEqual(local_ci.site_versions(valid), [], valid)
+
+    def test_shipped_instructions_name_no_cli_version(self):
+        # CODEX.md kept describing only 0.177.4 after .18 and .19 added 0.180.0.
+        for page in port.DEST.rglob("*.md"):
+            found = CLI_VERSION.search(page.read_text())
+            self.assertIsNone(found, f"{page.relative_to(port.DEST)} ties an instruction to a CLI version. Name the exposed tool or "
+                                     "field instead and assert it in check_native_child in codex/test_native.py")
 
     def test_skill_metadata_and_invocation(self):
         disabled = set()

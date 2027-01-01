@@ -172,10 +172,10 @@ $pstack:swarm pstack-explorer와 pstack-verifier에 로그인 경로와 테스�
 
 기본 템플릿은 모델·추론 강도·권한·샌드박스·공급자를 지정하지 않아 호스트의 상속 규칙이 적용됩니다. 같은 이름의 기존 파일이나 역할, 수정된 설치본을 덮어쓰지 않습니다. 특정 역할의 모델을 직접 지정하려면 아래 라우팅 형식으로 만든 파일을 `agents install --routes routes.json` 또는 `agents update --routes routes.json`에 전달하세요. 업데이트 때 옵션을 생략하면 기존 선택을 유지하고 빈 객체 `{}`를 지정하면 기본 상속으로 돌립니다.
 
-0.177.4에서 확인한 네이티브 호출 순서입니다. 모델에 노출된 `collaboration` 도구를 직접 사용합니다.
+네이티브 호출 순서입니다. 모델에 노출된 `collaboration` 도구를 직접 사용합니다.
 
 1. 사용자의 범위와 상위 지침에 따라 위임이 허용되면 `list_agents({})`와 슬롯을 확인합니다. `spawn_agent`의 필수 인수는 `task_name`과 `message`입니다. 요청한 역할이 실제 목록에 있을 때만 `agent_type`을 추가합니다.
-2. 기본값은 상속입니다. `fork_turns`를 생략하거나 `all`로 두면 모델과 강도를 재지정할 수 없습니다. 요청한 변경은 `functions.list_agent_models`와 현재 스키마를 확인하고 `fork_turns: "none"`에서만 `model`과 `reasoning_effort`로 지정합니다. 독립된 작업 설명을 제공하고 역할 파일과 호스트 기본값도 확인합니다.
+2. 기본값은 상속입니다. 요청한 변경은 `functions.list_agent_models`와 현재 스키마를 확인하고 `fork_turns: "none"`에서만 `model`과 `reasoning_effort`로 지정합니다. 독립된 작업 설명을 제공하고 역할 파일과 호스트 기본값도 확인합니다.
 3. 반환된 `task_name`을 기록합니다. `wait_agent`는 선택적인 `timeout_ms`만 받습니다. 갱신 알림이나 시간 초과 후에는 각 경로의 최종 결과를 확인합니다. `send_message`와 `followup_task`는 `target`과 `message`를 받습니다. 후자는 유휴 자식에 새 작업을 시작할 수 있습니다.
 4. 중단할 때 `interrupt_agent`에 `target`을 전달합니다. `previous_status`는 중단 전 상태입니다. `list_agents`로 중단을 확인하고 남은 변경을 검토합니다. 세션에 종료 도구가 없으면 런타임 해제를 보장하지 않습니다.
 
