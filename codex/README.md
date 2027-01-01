@@ -360,7 +360,7 @@ pstack_codex apply pair-demo bundle-0 --digest "$digest" --confirm --with-projec
 
 호스트가 기본 `close_agent`를 제공하면 우선 사용합니다. 해당 도구가 없는 Codex CLI에서는 [실행기](pstack/scripts/pstack_codex.py)로 연 **새 세션**에서 `functions.exec` 안에서 `tools.pstack__close_agent`를 사용할 수 있습니다. 플러그인 설치만으로 기존 Codex나 Orca 세션에 도구가 추가되지는 않습니다.
 
-macOS의 Codex CLI 0.177.4와 Python 3.9에서 검증했습니다. 종료 세션만 직접 실행할 때는 Unix 소켓과 `websockets==15.0.1`이 필요합니다. 위에서 준비한 함수를 그대로 사용할 수 있습니다.
+macOS의 Codex CLI와 Python 3.9에서 검증했습니다. 종료 세션만 직접 실행할 때는 Unix 소켓과 `websockets==15.0.1`이 필요합니다. 위에서 준비한 함수를 그대로 사용할 수 있습니다.
 
 ```sh
 pstack_codex
@@ -378,7 +378,7 @@ plugin_root=$(python3 "$PSTACK_LOCATOR" --root)
 python3 -B "$plugin_root/scripts/pstack_trace.py" < "$trace_dir/events.jsonl"
 ```
 
-- [공식 문서](https://learn.chatgpt.com/docs/app-server)의 `collabToolCall`은 단일 ID와 상태를 사용합니다. 로컬 0.177.4 스키마는 `collabAgentToolCall`의 `senderThreadId`, `receiverThreadIds`, `agentsStates`를 정의합니다. 실제 생성은 `subAgentActivity`로도 관측됩니다. 실행기는 부모와 직접 생성 관계, 자식별 ID·경로·역할(`parentThreadId`, `agentRole`), 턴과 최종 메시지 해시를 대조합니다. 실시간 최종 결과가 빠졌을 때만 지원되는 비임시 스레드의 `thread/turns/list`에서 같은 턴의 전체 항목을 확인합니다.
+- [공식 문서](https://learn.chatgpt.com/docs/app-server)의 `collabToolCall`은 단일 ID와 상태를 사용합니다. CLI가 내보내는 스키마는 `collabAgentToolCall`의 `senderThreadId`, `receiverThreadIds`, `agentsStates`를 정의합니다. 실제 생성은 `subAgentActivity`로도 관측됩니다. 실행기는 부모와 직접 생성 관계, 자식별 ID·경로·역할(`parentThreadId`, `agentRole`), 턴과 최종 메시지 해시를 대조합니다. 실시간 최종 결과가 빠졌을 때만 지원되는 비임시 스레드의 `thread/turns/list`에서 같은 턴의 전체 항목을 확인합니다.
 - `native_summary`의 `verified`는 직접 자식 전체의 완료와 결과 수신을 뜻합니다. 자식이 없거나 역할 증거, 결과, 부모의 수신 확인이 빠지면 통과하지 못합니다. 직접 자식의 `interacted` 알림에서 대상이 부모 ID와 `/root` 경로로 확인되면 메시지 내용 없이 연락 사실만 기록합니다. 이 알림이나 빈 wait, 중복 ID, 잘못된 발신자나 순서, 서로 바뀐 결과를 근거로 삼지 않습니다. `diagnostics`와 `notes`에서 실패·중단·누락을 구별합니다. `all_unloaded`는 별도 판정입니다. 실패한 자식도 실제로 해제될 수 있습니다.
 - .12 이상 추적 세션에서 부모는 `functions.exec` 내부에서 아래와 같이 **각 경로별**로 결과를 회수할 수 있습니다. 결과와 일회성 표식은 출력하지 마세요. 추적 파일에는 스레드 ID·역할·경로·해시와 판정 근거가 남습니다. 재생은 이 기록을 다시 판정하며 원 서버를 조회하거나 모델을 호출하지 않습니다. 파일을 수정할 수 있는 사람이 있으면 재생만으로 진위를 증명할 수 없습니다.
 
@@ -390,7 +390,7 @@ text(ack.received)
 ```
 
 - 실행기는 현재 인증·승인·샌드박스 설정을 사용하는 로컬 [Codex app-server](https://developers.openai.com/codex/app-server/)와 CLI를 임시 Unix 소켓으로 연결하고, 실험적 `thread/start.dynamicTools`로 도구를 등록합니다. 서버 프로세스에만 `thread_unload_delay_secs=0`을 적용합니다. 실행기를 닫으면 서버도 종료되므로 CLI가 표시하는 임시 소켓 주소로 재접속할 수 없습니다.
-- 0.177.4에서 실제로 노출된 호출은 `functions.exec`의 `text(await tools.pstack__close_agent({target:"/root/left"}))`입니다. 직접 호출하는 협업 도구와 구분합니다. 결과 회수 후 자식마다 실제 경로를 넣습니다. 정확한 경로 또는 스레드 ID와 직접 생성한 자식인지 확인하고, 종료 상태를 관측한 유휴 자식만 구독 해제합니다. 실행 중이면 거부합니다. 취소할 때는 먼저 `interrupt_agent`로 중단을 확인합니다.
+- 실행기 세션에서 실제로 노출된 호출은 `functions.exec`의 `text(await tools.pstack__close_agent({target:"/root/left"}))`입니다. 직접 호출하는 협업 도구와 구분합니다. 결과 회수 후 자식마다 실제 경로를 넣습니다. 정확한 경로 또는 스레드 ID와 직접 생성한 자식인지 확인하고, 종료 상태를 관측한 유휴 자식만 구독 해제합니다. 실행 중이면 거부합니다. 취소할 때는 먼저 `interrupt_agent`로 중단을 확인합니다.
 - 자식별로 `close_agent` → `thread/closed` → `unloaded`가 기록되고 마지막에 `parent_loaded=true`, `child_loaded=false`여야 합니다. 이벤트와 `thread/loaded/list` 양쪽에서 확인되지 않으면 성공을 반환하지 않습니다. [런타임 해제](https://github.com/openai/codex/blob/rust-v0.177.4/codex-rs/core/src/agent/control/residency.rs) 후에도 대화 기록은 보존되어 추후 다시 로드될 수 있습니다. 별도 OS 프로세스의 종료까지 보장하지 않습니다.
 - 이 경로는 모델의 도구 호출과 CLI 버전에 의존합니다. 도구를 사용할 수 없거나 호출이 거절되면 종료가 확인되지 않았다고 보고합니다. 실행기는 자식을 자동으로 생성하거나 강제 종료하지 않습니다.
 
@@ -473,7 +473,7 @@ bash codex/ci.sh full          # 변경 경로와 관계없이 Mac 전체 검사
 
 .11 이후 변경을 로컬에서만 검사할 때는 `bash codex/ci.sh plan --base 66379cc`로 범위를 확인하고 `bash codex/ci.sh auto --base 66379cc`를 실행합니다. 설치된 Codex의 계약 검사는 `python3 -B codex/pstack/scripts/pstack_protocol.py`로도 실행할 수 있습니다. 실모델 평가와 원격 CI는 시작하지 않습니다. 전체 검사 중 공개 원본 비교와 도구 다운로드에는 네트워크가 필요할 수 있습니다.
 
-문서에는 Git과 Python 3.9+만 필요합니다. 나머지 단계에는 Homebrew 경로의 uv, Codex CLI 0.177.4, Node 26.13.1과 npm, Bun 1.4.5, 설치된 Python 3.13과 Rust 도구 모음이 필요합니다. 전체 검사에는 zstd와 Java도 준비하세요. macOS의 사용자 전용 임시 폴더에 로컬 복사본과 [Python 의존성](requirements-ci.txt)을 준비하고 종료 시 지웁니다. 각 검사에 새 HOME과 CODEX_HOME을 쓰며 실모델을 호출하지 않습니다. 도구와 공개 원본 조회에는 네트워크가 필요합니다.
+문서에는 Git과 Python 3.9+만 필요합니다. 나머지 단계에는 Homebrew 경로의 uv, Codex CLI, Node 26.13.1과 npm, Bun 1.4.5, 설치된 Python 3.13과 Rust 도구 모음이 필요합니다. 전체 검사에는 zstd와 Java도 준비하세요. macOS의 사용자 전용 임시 폴더에 로컬 복사본과 [Python 의존성](requirements-ci.txt)을 준비하고 종료 시 지웁니다. 각 검사에 새 HOME과 CODEX_HOME을 쓰며 실모델을 호출하지 않습니다. 도구와 공개 원본 조회에는 네트워크가 필요합니다.
 
 Mac의 `auto`·`full`·`push`는 [병렬 실행기](mac_ci.py)로 CPU 유휴율과 가용 메모리, 메모리 압력을 확인하면서 작업을 배분합니다. 기본 상한은 논리 코어 수의 80%입니다. 동시에 실행하는 작업마다 임시 폴더와 로그를 분리하고, Lean CLI의 신호 처리 검사는 나머지 작업이 끝난 뒤 단독으로 실행합니다. 한 번만 동시 실행을 줄이려면 `PSTACK_CI_JOBS=2 bash codex/ci.sh auto`처럼 지정하세요. 다음 명령부터 자동 설정으로 돌아갑니다.
 
@@ -548,7 +548,7 @@ python3 -B codex/paired_eval.py "$report/ab.json" --work-journal "$report/work.j
 
 [개별 과제](fixtures/live.tsv)의 두 번째 열과 해당 SKILL.md를 [비대화형 CLI](https://learn.chatgpt.com/docs/non-interactive-mode)에 제공합니다. 정답 열은 로컬 판정에서만 씁니다. 각 과제는 결정·계산·경로·수정식·편집 문장 중 여러 결과를 JSON 배열로 요구합니다. [합성 검증](test_live.py)은 각 필드의 변조, 답 반복, 잘못된 도구·자식 연결, 중단과 재개를 따로 검사합니다. 실제 스킬 로딩은 합성 응답을 쓰는 `verify.py`에서 검사합니다. 이 평가의 선택형 사례는 완성된 앱이나 장문 결과물의 품질을 증명하지 않습니다.
 
-이미 로그인된 Codex CLI 0.177.4에서 모델 사용을 허가한 경우에만 실행하세요. 비용과 계정 한도가 적용됩니다. 별도 인증 정보를 스크립트에 주지 마세요.
+이미 로그인된 Codex CLI에서 모델 사용을 허가한 경우에만 실행하세요. 비용과 계정 한도가 적용됩니다. 별도 인증 정보를 스크립트에 주지 마세요.
 
 ```sh
 report=$(mktemp -d)

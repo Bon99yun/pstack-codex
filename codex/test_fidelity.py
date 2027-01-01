@@ -74,10 +74,17 @@ class Fidelity(unittest.TestCase):
         for page in [p for p in site.rglob("*") if p.suffix in {".html", ".md", ".svg"} or p.name == "llms.txt"]:
             self.assertEqual(local_ci.site_versions(page.read_text()), [], page)
         for stale in ('"version": "0.15.51-codex.15",', "<span>v0.15.51</span>", "<dd>In .15, a judge", "since .15.",
-                      "<dd>.15는 격리나", "원본과 .13의", "macOS의 CLI 0.177.4에서"):
+                      "<dd>.15는 격리나", "원본과 .13의", "macOS의 CLI 0.177.4에서", "since (.15)", "**.19**",
+                      '<meta name="description" content="pstack 0.15.51">'):
             self.assertTrue(local_ci.site_versions(stale), stale)
-        for valid in ('<path opacity=".85"/>', "<style>a { opacity: .75 }</style>", "Python 3.9", "about .5 seconds"):
+        for valid in ('<path opacity=".85"/>', "<style>a { opacity: .75 }</style>", "Python 3.9", "about .5 seconds", "http://127.0.0.1:8000"):
             self.assertEqual(local_ci.site_versions(valid), [], valid)
+
+    def test_readmes_date_every_cli_version(self):
+        for stale in ("Codex CLI 0.177.4, Node 26.13.1", "- 0.177.4에서 실제로 노출된 호출", "로컬 0.177.4 스키마는", "needs v0.177.4"):
+            self.assertEqual(local_ci.undated_cli(stale), ["0.177.4"], stale)
+        for valid in ("**0.15.51-codex.19**부터 Codex 0.180.0도 허용", "blob/rust-v0.177.4/codex-rs", "Bun 1.4.5"):
+            self.assertEqual(local_ci.undated_cli(valid), [], valid)
 
     def test_shipped_instructions_name_no_cli_version(self):
         # CODEX.md kept describing only 0.177.4 after .18 and .19 added 0.180.0.

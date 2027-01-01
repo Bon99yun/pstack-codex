@@ -62,7 +62,25 @@ def check_guides(head, names):
 def site_versions(text):
     """Find release and CLI versions. ASCII boundaries also catch one followed by a Korean particle."""
     prose = re.sub(r"<style.*?</style>|<[^>]*>", " ", text, flags=re.DOTALL)
-    return re.findall(r"-codex\.\d+|(?<![\d.])\d+\.\d+\.\d+|(?<=\s)\.\d{2}(?!\d|\.\d|%)", prose)
+    full = r"-codex\.\d+|(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)"
+    # Attributes such as a meta description can name a full version. Short forms there are decimals.
+    attributes = " ".join(re.findall(r'\b(?:content|alt|title|aria-label)="([^"]*)"', text))
+    return re.findall(full + r"|(?<=[\s(*])\.\d{2}(?!\d|\.\d|%)", prose) + re.findall(full, attributes)
+
+
+def check_readmes(head):
+    # codex/README.md still required CLI 0.177.4 after .18 and .19 added 0.180.0.
+    for name in ("README.md", "codex/README.md"):
+        for number, line in enumerate(git("show", f"{head}:{name}").splitlines(), 1):
+            found = undated_cli(line)
+            if found:
+                raise SystemExit(f"{name}:{number}: remove CLI version {found[0]} or name the release that added it. "
+                                 "Supported CLIs live in codex/docs/arena.md")
+
+
+def undated_cli(line):
+    """Find CLI versions outside a release note. A line that names its plugin release stays true."""
+    return [] if re.search(r"-codex\.\d+", line) else re.findall(r"(?<![\w.-])v?(0\.\d{3}\.\d+)(?!\d)", line, re.ASCII)
 
 
 def check_site(head):
@@ -195,6 +213,7 @@ def main():
     args = parser.parse_args()
     if args.mode == "github":
         check_site(os.environ["GITHUB_SHA"])
+        check_readmes(os.environ["GITHUB_SHA"])
         print(github_scope(os.environ.get("BEFORE", ""), os.environ["GITHUB_SHA"]))
         return
     if args.mode in {"install-hook", "remove-hook"}:
@@ -217,6 +236,7 @@ def main():
         subprocess.run(["git", "diff", "--check", base, head, "--"], check=True)
     check_guides(head, names)
     check_site(head)
+    check_readmes(head)
     # A cancelled or failed recheck must not leave this HEAD authorised by
     # a previous run. The installed gate still only reads an atomic receipt.
     receipt = Path(git("rev-parse", "--git-path", "pstack-ci-checked"))
