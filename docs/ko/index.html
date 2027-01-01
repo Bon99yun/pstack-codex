@@ -51,7 +51,6 @@
         "name": "pstack for Codex CLI",
         "alternateName": "pstack-codex",
         "identifier": "pstack@pstack-codex",
-        "version": "0.15.51-codex.15",
         "url": "https://bon99yun.github.io/pstack-codex/",
         "codeRepository": "https://github.com/Bon99yun/pstack-codex",
         "description": "Bon99yun/pstack-codex는 Lauren Tan(poteto)의 pstack과 Cursor Team Kit의 deslop을 Codex CLI에 이식한 비공식 플러그인입니다. 설치부터 버그 추적과 코드 리뷰까지 스킬 61개를 안내합니다.",
@@ -104,7 +103,7 @@
         <section id="install" class="terminal">
           <div class="titlebar">
             <h2>빠른 시작</h2>
-            <span>0.15.51-codex.15</span>
+            <span>main</span>
           </div>
           <div class="pane">
             <h3>1 · 터미널</h3>
@@ -120,7 +119,7 @@
         </section>
       </div>
     </div>
-    <p class="wrap requirement">Git, GitHub 접속과 <a href="https://learn.chatgpt.com/docs/developer-commands?surface=cli">플러그인 명령</a>을 지원하는 Codex CLI가 필요합니다. macOS의 CLI 0.177.4에서 확인했습니다. <a href="https://github.com/Bon99yun/pstack-codex/blob/main/codex/README.md#업데이트-및-제거">업데이트와 제거</a></p>
+    <p class="wrap requirement">Git, GitHub 접속과 <a href="https://learn.chatgpt.com/docs/developer-commands?surface=cli">플러그인 명령</a>을 지원하는 Codex CLI가 필요합니다. <a href="https://github.com/Bon99yun/pstack-codex/blob/main/codex/README.md#업데이트-및-제거">업데이트와 제거</a></p>
 
     <section class="wrap block" id="example">
       <p class="eyebrow">사용 예시</p>
@@ -151,7 +150,7 @@
         <p class="eyebrow">Cursor에서 Codex로</p>
         <h2>무엇을 바꿨나요?</h2>
         <p>pstack의 문제 해결 절차를 유지하면서 개발자가 매번 Cursor 도구 호출을 바꿔 쓰는 수고를 덜고자 했습니다. <a href="https://github.com/Bon99yun/pstack-codex/blob/main/.agents/plugins/marketplace.json">마켓플레이스</a>는 <code>codex/pstack/</code>만 설치합니다.</p>
-        <a href="https://github.com/Bon99yun/pstack-codex/blob/main/codex/docs/pstack-fidelity.md">원본과 .13의 파일별 대조 결과 <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/Bon99yun/pstack-codex/blob/main/codex/docs/pstack-fidelity.md">원본과의 파일별 대조 결과 <span aria-hidden="true">↗</span></a>
       </div>
       <dl class="changes">
         <div>
@@ -172,8 +171,8 @@
         </div>
         <div>
           <dt>arena가 판정을 보류하는 조건</dt>
-          <dd>파일이나 동료 목록, 이전 답변을 볼 수 있는 심사자는 익명 심사를 맡을 수 없습니다. .15는 격리나 다른 공급자의 참여를 확인할 수 없으면 판정을 보류합니다. 플러그인이 외부 심사를 시작하지 않습니다.</dd>
-          <dd><a href="https://github.com/Bon99yun/pstack-codex/blob/main/codex/docs/arena.md">별도 macOS 심사</a>는 공개 가능한 Python 정수식이나 단일 함수만 받습니다. 전송마다 내용을 미리 확인하고 승인해야 하며 비용이 발생할 수 있습니다. 비공개 코드는 보내지 마세요. 격리해도 익명성이 보장되지는 않습니다.</dd>
+          <dd>파일이나 동료 목록, 이전 답변을 볼 수 있는 심사자는 익명 심사를 맡을 수 없습니다. 격리나 다른 공급자의 참여를 확인할 수 없으면 판정을 보류합니다. 플러그인이 외부 심사를 시작하지 않습니다.</dd>
+          <dd><a href="https://github.com/Bon99yun/pstack-codex/blob/main/codex/docs/arena.md">macOS와 Ubuntu x86-64용 별도 심사</a>는 공개 가능한 Python 정수식이나 단일 함수만 받습니다. 전송마다 내용을 미리 확인하고 승인해야 하며 비용이 발생할 수 있습니다. 비공개 코드는 보내지 마세요. 격리해도 익명성이 보장되지는 않습니다.</dd>
         </div>
       </dl>
     </section>

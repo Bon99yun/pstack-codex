@@ -59,6 +59,24 @@ def check_guides(head, names):
                 git("cat-file", "-e", f"{head}:{path.rstrip('/')}")
 
 
+def site_versions(text):
+    """Find release and CLI versions. ASCII boundaries also catch one followed by a Korean particle."""
+    prose = re.sub(r"<style.*?</style>|<[^>]*>", " ", text, flags=re.DOTALL)
+    return re.findall(r"-codex\.\d+|(?<![\d.])\d+\.\d+\.\d+|(?<=\s)\.\d{2}(?!\d|\.\d|%)", prose)
+
+
+def check_site(head):
+    # The site stayed on .15 through .16, .18 and .19. Installation always uses main.
+    # Run for every scope, since a change to the site alone skips the test suites.
+    pages = [name for name in git("ls-tree", "-r", "--name-only", "-z", head, "--", "docs").split("\0")
+             if name.endswith((".html", ".md", ".svg", "llms.txt"))]
+    for name in pages:
+        found = site_versions(git("show", f"{head}:{name}"))
+        if found:
+            raise SystemExit(f"{name}: remove version {found[0]}. The release lives only in "
+                             "codex/pstack/.codex-plugin/plugin.json, supported CLIs in codex/docs/arena.md")
+
+
 def linux_paths(head):
     patterns = git("show", f"{head}:{LINUX_PATHS}").splitlines()
     if not patterns or not all(re.fullmatch(r"!?[a-zA-Z0-9_./*-]+", p) for p in patterns):
@@ -176,6 +194,7 @@ def main():
     parser.add_argument("--base", help="local comparison ref for plan or auto")
     args = parser.parse_args()
     if args.mode == "github":
+        check_site(os.environ["GITHUB_SHA"])
         print(github_scope(os.environ.get("BEFORE", ""), os.environ["GITHUB_SHA"]))
         return
     if args.mode in {"install-hook", "remove-hook"}:
@@ -197,6 +216,7 @@ def main():
     if base != ZERO:
         subprocess.run(["git", "diff", "--check", base, head, "--"], check=True)
     check_guides(head, names)
+    check_site(head)
     # A cancelled or failed recheck must not leave this HEAD authorised by
     # a previous run. The installed gate still only reads an atomic receipt.
     receipt = Path(git("rev-parse", "--git-path", "pstack-ci-checked"))

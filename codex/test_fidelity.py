@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import guidance
+import local_ci
 import port
 import sources
 import sync
@@ -63,6 +64,16 @@ class Fidelity(unittest.TestCase):
         self.assertEqual((port.DEST / table).read_bytes(), self.original[table][0].encode())
         self.assertEqual((port.DEST / "skills/deslop/LICENSE").read_bytes(),
                          self.original["cursor-team-kit/LICENSE"][0].encode())
+
+    def test_site_names_no_release(self):
+        site = port.HERE.parent / "docs"
+        for page in [p for p in site.rglob("*") if p.suffix in {".html", ".md", ".svg"} or p.name == "llms.txt"]:
+            self.assertEqual(local_ci.site_versions(page.read_text()), [], page)
+        for stale in ('"version": "0.15.51-codex.15",', "<span>v0.15.51</span>", "<dd>In .15, a judge", "since .15.",
+                      "<dd>.15는 격리나", "원본과 .13의", "macOS의 CLI 0.177.4에서"):
+            self.assertTrue(local_ci.site_versions(stale), stale)
+        for valid in ('<path opacity=".85"/>', "<style>a { opacity: .75 }</style>", "Python 3.9", "about .5 seconds"):
+            self.assertEqual(local_ci.site_versions(valid), [], valid)
 
     def test_skill_metadata_and_invocation(self):
         disabled = set()
