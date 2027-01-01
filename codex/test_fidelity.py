@@ -196,6 +196,15 @@ class Fidelity(unittest.TestCase):
             for item in required:
                 self.assertIn(item, text, name)
 
+    def test_every_committing_playbook_is_classified(self):
+        # The first deslop release listed seven playbooks by hand and missed these four.
+        books = Path("skills/poteto-mode/playbooks")
+        for key in ("bug-fix", "feature", "pause-safely", "refactoring"):
+            text = (port.SOURCE / books / f"{key}.md").read_text()
+            with (patch.object(guidance, "COMMIT_BOOKS", guidance.COMMIT_BOOKS - {key}),
+                  self.assertRaisesRegex(ValueError, f"Add {key} to guidance.COMMIT_BOOKS")):
+                guidance.adapt(books / f"{key}.md", text, set())
+
     def test_rebuild_twice_and_detect_policy_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
             one, two = Path(tmp) / "one", Path(tmp) / "two"

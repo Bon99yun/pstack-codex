@@ -56,6 +56,10 @@ def navigation(text, names):
 
 EXAMPLE = ("> Illustrative Notes fixture only. This plugin does not ship Notes or control-notes. "
            "Discover the real project commands and verify them in approved scratch space.\n\n")
+# Playbooks that make commits carry BOOK_COMMIT. adapt() refuses any other that mentions one.
+COMMIT_BOOKS = {"autonomous-run", "autopilot-full", "autopilot-stack", "babysit", "bug-fix", "feature",
+                "hillclimb", "opening-a-pr", "pause-safely", "refactoring", "shipping"}
+NO_COMMIT_BOOKS = {"worktree-cleanup"}  # Only inspects existing commits before pruning.
 BOOK_COMMIT = ("For each authorized new commit follow [deslop](../../deslop/SKILL.md) "
                "and reverify the final patch. Apply [Codex limits](../../../CODEX.md) throughout.")
 
@@ -78,7 +82,9 @@ def adapt(path, text, names):
     if path.parent.name == "playbooks":
         text = re.sub(r"`playbooks/([\w-]+\.md)`", r"[\1](\1)", text)
         text = text.replace(" (default `claude-opus-5-5-xhigh-fast`)", " (inherit unless configured and allowed)")
-        if key in {"autonomous-run", "autopilot-full", "autopilot-stack", "babysit", "bug-fix", "feature",
-                   "hillclimb", "opening-a-pr", "pause-safely", "refactoring", "shipping"}:
+        if key not in COMMIT_BOOKS | NO_COMMIT_BOOKS and re.search("commit", text, re.IGNORECASE):
+            raise ValueError(f"{path} mentions commits. Add {key} to guidance.COMMIT_BOOKS, "
+                             "or to NO_COMMIT_BOOKS if it never makes one")
+        if key in COMMIT_BOOKS:
             text = text.replace("\n", "\n\n" + BOOK_COMMIT + "\n", 1)
     return text.strip() + "\n"

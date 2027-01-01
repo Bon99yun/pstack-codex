@@ -349,10 +349,8 @@ def distribution_issues(root):
     expected.update(f"playbooks/{p.name}" for p in (router / "playbooks").glob("*.md"))
     for missing in sorted(expected - links):
         yield f"missing route: {missing}"
-    books = ("autonomous-run", "autopilot-full", "autopilot-stack", "babysit", "bug-fix", "feature",
-             "hillclimb", "opening-a-pr", "pause-safely", "refactoring", "shipping")
     routes = [root / "CODEX.md", root / "RUNS.md"]
-    routes.extend(router / "playbooks" / f"{name}.md" for name in books)
+    routes.extend(router / "playbooks" / f"{name}.md" for name in sorted(guidance.COMMIT_BOOKS))
     for path in routes:
         href = "skills/deslop/SKILL.md" if path.parent == root else "../../deslop/SKILL.md"
         text = path.read_text() if path.is_file() else ""
