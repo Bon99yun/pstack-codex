@@ -54,13 +54,13 @@ class Routing(unittest.TestCase):
             self.assertEqual(ci.scope([name], PATHS), "docs", name)
         for name in ["codex/guidance.py", "codex/pstack/scripts/pstack_usage.py",
                      "codex/pstack/scripts/pstack_flow.py", "codex/pstack/skills/how/SKILL.md",
-                     "pstack/skills/how/SKILL.md", "codex/pstack/CODEX.md", "codex/fixtures/skills.tsv",
+                     "pstack/skills/how/SKILL.md", "codex/fixtures/skills.tsv",
                      "codex/pstack/schemas/result.json", "codex/pstack/scripts/update-inputs.json"]:
             self.assertEqual(ci.scope(["README.md", name], PATHS), "feature", name)
         for name in [".github/workflows/pstack-codex.yml", ci.LINUX_PATHS, "codex/ci.sh", "codex/local_ci.py", "codex/mac_ci.py", "codex/pre-push",
                      "codex/ci_review.py", "codex/requirements-ci.txt", ".agents/plugins/marketplace.json", "codex/verify.py",
                      "codex/test_native.py", "codex/fixtures/fake_codex.py", "codex/sources.json",
-                     "codex/pstack/.codex-plugin/plugin.json", "codex/pstack/scripts/pstack_git.py",
+                     "codex/pstack/.codex-plugin/plugin.json", "codex/pstack/CODEX.md", "codex/pstack/scripts/pstack_git.py",
                      "codex/pstack/scripts/pstack_runners.py", "codex/pstack/scripts/pstack_jobs.py",
                      "codex/pstack/skills/show-me-your-work/scripts/log.sh",
                      "codex/pstack/skills/statechart/scripts/statechart",

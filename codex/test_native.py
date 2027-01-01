@@ -8,6 +8,7 @@ import argparse
 import errno
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -193,6 +194,36 @@ def close_tool(number, target):
             "id": f"f{number}", "call_id": f"call{number}", "input": code}
 
 
+def collaboration_calls(collab):
+    """Render the exposed schema the way CODEX.md lists it."""
+    calls = []
+    for name, tool in sorted(collab.items()):
+        required = sorted(tool["parameters"].get("required", []))
+        properties = tool["parameters"]["properties"]
+        args = required + [key + "?" for key in sorted(set(properties) - set(required))]
+        limits = re.search(r"min (\d+), max (\d+)", properties.get("timeout_ms", {}).get("description", ""))
+        calls.append(f"{name}({{{', '.join(args)}}})" + (f"  // {limits[1]} to {limits[2]}" if limits else ""))
+    return calls
+
+
+def check_documented_calls(text, collab):
+    found = re.search(r"^These are all the `collaboration` calls\..*?^```text\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
+    documented, exposed = found[1].splitlines() if found else [], collaboration_calls(collab)
+    if documented != exposed:
+        raise AssertionError("The call list in codex/pstack/CODEX.md differs from the CLI. Replace it with:\n" + "\n".join(exposed))
+
+
+def check_inline_calls(text, collab):
+    """Refuse a call written in any shipped page that the CLI would reject."""
+    for name, body in re.findall(r"(?<!\w)(?!pstack__)(\w+)\(\{([^{}]*)\}\)", text):
+        if name not in collab and name != "close_agent":
+            continue
+        known = set(collab[name]["parameters"]["properties"]) if name in collab else set()
+        used = {part.split(":")[0].strip().rstrip("?") for part in re.sub(r'"[^"]*"', '""', body).split(",")} - {""}
+        if name not in collab or used - known:
+            raise AssertionError(f"{name}({{{body}}}) is not a call the CLI exposes. Use the call list in codex/pstack/CODEX.md")
+
+
 def check_native_child(project, route=None):
     # Exercise the CLI's own spawn, wait and release flow with synthetic responses.
     # Only the role's developer instructions identify the child request.
@@ -231,15 +262,27 @@ def check_native_child(project, route=None):
                  if msg.get("type") == "additional_tools" for ns in msg["tools"]}
         collab = tools["collaboration"]
         assert set(tools["clock"]["sleep"]["parameters"]["properties"]) == {"duration_ms"}
-        assert "close_agent" not in collab and "pstack" not in tools
+        assert "pstack" not in tools
+        guide = (project.cache / "CODEX.md").read_text()
+        check_documented_calls(guide, collab)
+        for page in project.cache.rglob("*.md"):
+            check_inline_calls(page.read_text(), collab)
+        # Before .6 the guide collected results by ID and offered close_agent as a direct call.
+        for wrong in (guide.replace("wait_agent({timeout_ms?})", "wait_agent({ids, timeout_ms?})"),
+                      guide.replace("followup_task({", "close_agent({target})\nfollowup_task({")):
+            assert wrong != guide
+            try:
+                check_documented_calls(wrong, collab)
+            except AssertionError:
+                continue
+            raise AssertionError("A call the CLI does not expose was accepted")
+        for wrong in ('wait_agent({ids: ["/root/a"]})', 'close_agent({target: "/root/a"})'):
+            try:
+                check_inline_calls(wrong, collab)
+            except AssertionError:
+                continue
+            raise AssertionError("An inline call the CLI does not expose was accepted")
         assert "pstack__close_agent(args: { target: string;" in tools["functions"]["exec"]["description"]
-        assert set(collab["wait_agent"]["parameters"]["properties"]) == {"timeout_ms"}
-        for name in ("send_message", "followup_task"):
-            assert set(collab[name]["parameters"]["required"]) == {"target", "message"}
-        assert set(collab["interrupt_agent"]["parameters"]["required"]) == {"target"}
-        assert set(collab["spawn_agent"]["parameters"]["required"]) == {"task_name", "message"}
-        assert {"model", "reasoning_effort", "fork_turns", "agent_type"} <= set(
-            collab["spawn_agent"]["parameters"]["properties"])
         if route:
             assert children[0]["model"] == route["model"] != turns[0]["model"]
             assert children[0]["reasoning"]["effort"] == route["effort"]

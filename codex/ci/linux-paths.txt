@@ -2,6 +2,7 @@
 .github/actions/**
 .agents/plugins/**
 codex/pstack/.codex-plugin/**
+codex/pstack/CODEX.md
 pstack/plugin.json
 codex/sources.json
 codex/ci/**
